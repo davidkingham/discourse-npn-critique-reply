@@ -70,6 +70,23 @@ const FOCUS_REPLACEMENTS = Object.freeze({
 // position or a hand-tuned trio. The `general` focus is intentionally
 // absent — it means "use the style defaults as-is."
 const STYLE_FOCUS_OVERRIDES = Object.freeze({
+  // standard / in_depth × artistic_expressive — a sequence rather than a
+  // middle-swap: the critic's response first, then what in the image
+  // creates it, then what might deepen it. Composition and processing stay
+  // in scope, but only in service of the feeling. The closing question
+  // replaces the style's "what feels unresolved" so an artistic request
+  // never implies the critic must find something to fix ("left alone" is
+  // an explicit, valid answer).
+  "standard|artistic_expressive": [
+    "What do you feel when you look at this?",
+    "What in the image creates that feeling?",
+    "Is there anything that would deepen it, or should it be left alone?",
+  ],
+  "in_depth|artistic_expressive": [
+    "What do you feel when you look at this, and what do you think it is trying to express?",
+    "How do composition, light, color, and processing create that feeling?",
+    "Is there anything that would deepen it, or should it be left alone?",
+  ],
   // initial_reaction × artistic_expressive — the immediate-response
   // tone calls for replacing both the middle and last question to
   // keep the focus on first/lasting feeling rather than analysis.
@@ -378,6 +395,25 @@ export function runSelfCheck() {
       out.defaultQuestions[1].startsWith("What emotional quality came") &&
       out.defaultQuestions[2].startsWith("What stayed with you")
     );
+  });
+
+  // 6b. Artistic/expressive focus on standard + in_depth uses the
+  // response → cause → deepen sequence, and never the style's
+  // "what feels unresolved" closer.
+  t("standard/in_depth × artistic_expressive use the feeling sequence", () => {
+    return ["standard", "in_depth"].every((critiqueStyle) => {
+      const out = getQuestionsToConsider({
+        critiqueStyle,
+        feedbackFocus: "artistic_expressive",
+      });
+      return (
+        out.defaultQuestions.length === 3 &&
+        out.defaultQuestions[0].startsWith("What do you feel") &&
+        out.defaultQuestions[1].includes("that feeling") &&
+        out.defaultQuestions[2].includes("left alone") &&
+        !out.defaultQuestions.some((q) => q.includes("unresolved"))
+      );
+    });
   });
 
   // 7. Composition focus influences defaults.

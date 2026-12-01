@@ -828,6 +828,13 @@ export default class NpnCritiqueReplyModal extends Component {
   @tracked _pinnedFeedbackExpanded = false;
   @tracked _structuredNotesCooked = null;
   _pinnedFeedbackEl = null;
+  // Pinned photographer's-intent excerpt (artistic requests only) — same
+  // cook-once / measure-overflow / toggle lifecycle as the pinned ask.
+  @tracked _pinnedIntentCooked = null;
+  @tracked _pinnedIntentOverflows = false;
+  @tracked _pinnedIntentExpanded = false;
+  @tracked _pinnedIntentEmpty = false;
+  _pinnedIntentEl = null;
   // Attribution data from /posts/:id.json — populated alongside
   // `_opCookedHtml`. Used to build the `[quote="user, post:N, topic:T"]`
   // attribution line; falls back to the unattributed `[quote]` form
@@ -2601,6 +2608,80 @@ export default class NpnCritiqueReplyModal extends Component {
     return feedbackFocusLabel(this.metadata?.feedback_focus);
   }
 
+  // ---- Artistic focus guidance ----------------------------------------
+  //
+  // When the photographer asked for Artistic / Expressive feedback on an
+  // image, the workspace actively steers the critic toward it: a directive
+  // under the request pills, a mood-first editor placeholder, the
+  // photographer's stated intent pinned beside the ask, mood-anchored Crop /
+  // Attention note placeholders, and a reminder on the preview step.
+  // Composition and processing stay in scope — the guidance asks that
+  // suggestions be tied to how they change the feeling, not dropped.
+  // Projects are excluded: the copy speaks about "the image", and project
+  // critiques have their own cohesion-oriented prompts.
+  get isArtisticFocus() {
+    return (
+      this.metadata?.feedback_focus === "artistic_expressive" &&
+      !this.isProjectCritique
+    );
+  }
+
+  // "{First} asked for…" when a real name is known, else the full display
+  // name / username, else the generic "The photographer asked for…".
+  _artisticCopy(key) {
+    const name = this.photographerFirstName || this.photographerName;
+    return name
+      ? i18n(`npn_critique_reply.modal.artistic_focus.${key}_named`, { name })
+      : i18n(`npn_critique_reply.modal.artistic_focus.${key}`);
+  }
+
+  get artisticDirective() {
+    return this.isArtisticFocus ? this._artisticCopy("directive") : null;
+  }
+
+  get artisticPreviewReminder() {
+    return this.isArtisticFocus ? this._artisticCopy("preview_reminder") : null;
+  }
+
+  // Placeholder for the Overall Critique editor. The Visual/Image Notes
+  // editor keeps the neutral placeholder — its content is per-annotation.
+  get overallCritiquePlaceholder() {
+    return this.isArtisticFocus
+      ? i18n("npn_critique_reply.modal.artistic_focus.textarea_placeholder")
+      : i18n("npn_critique_reply.modal.textarea_placeholder");
+  }
+
+  // The photographer's stated intent to pin beside the ask on artistic
+  // requests: the most intent-like structured field that's present
+  // (in-depth "express or explore" → "why this image" → standard "about
+  // this image"). Labelled with the field's own heading so it is never
+  // presented as something the photographer didn't write. Null when the
+  // focus isn't artistic or no such field exists (pre-plugin topics).
+  get pinnedIntentField() {
+    if (!this.isArtisticFocus) {
+      return null;
+    }
+    const ORDER = [
+      ["creative_direction", "express_or_explore"],
+      ["creative_intent", "why_this_image"],
+      ["about_this_image", "about_this_image"],
+    ];
+    for (const [key, labelKey] of ORDER) {
+      const raw = this._topicAttr(`npn_${key}`);
+      if ((raw ?? "").trim().length > 0) {
+        return {
+          raw,
+          label: i18n(`npn_critique_reply.modal.structured_notes.${labelKey}`),
+        };
+      }
+    }
+    return null;
+  }
+
+  get pinnedIntentLabel() {
+    return this.pinnedIntentField?.label ?? null;
+  }
+
   get weeklyChallengeTitle() {
     return this.metadata?.weekly_challenge_title ?? null;
   }
@@ -4356,6 +4437,38 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   togglePinnedFeedback() {
     this._pinnedFeedbackExpanded = !this._pinnedFeedbackExpanded;
+  }
+
+  // didInsert on the pinned-intent body (artistic requests): cook once,
+  // then measure overflow for the Show more/less toggle — mirrors
+  // setupPinnedFeedback.
+  @action
+  async setupPinnedIntent(element) {
+    this._pinnedIntentEl = element;
+    const raw = this.pinnedIntentField?.raw;
+    if (this._pinnedIntentCooked == null && raw) {
+      this._pinnedIntentCooked = await this._cookField(raw);
+    }
+    next(() => {
+      const el = this._pinnedIntentEl;
+      if (!el || this._destroyed) {
+        return;
+      }
+      // Media is hidden in the pin (CSS); a field with no text at all
+      // would leave a bare label, so drop the pin entirely.
+      if (this._pinnedIntentCooked != null && !el.textContent.trim()) {
+        this._pinnedIntentEmpty = true;
+        return;
+      }
+      if (el.scrollHeight > el.clientHeight + 1) {
+        this._pinnedIntentOverflows = true;
+      }
+    });
+  }
+
+  @action
+  togglePinnedIntent() {
+    this._pinnedIntentExpanded = !this._pinnedIntentExpanded;
   }
 
   // Cook the ordered structured sections for the notes panel (once).
@@ -10990,6 +11103,7 @@ export default class NpnCritiqueReplyModal extends Component {
               {{else}}
               <NpnCritiqueImageReference
                 @imageUrl={{this.effectiveImageUrl}}
+                @artisticFocus={{this.isArtisticFocus}}
                 @onZoomStateChange={{this.onImageZoomStateChange}}
                 @alt={{this.imageAlt}}
                 @pins={{this.notes}}
@@ -12552,6 +12666,15 @@ export default class NpnCritiqueReplyModal extends Component {
                     >{{this.photographersNotesViewLabel}}</span>
                   </button>
                 </div>
+
+                {{! Artistic-focus directive — turns the passive "Focus"
+                    pill into an instruction at the point of writing.
+                    Only for Artistic / Expressive image requests. }}
+                {{#if this.artisticDirective}}
+                  <p class="npn-critique-reply-modal__focus-directive">
+                    {{this.artisticDirective}}
+                  </p>
+                {{/if}}
               </section>
 
               {{! Pinned "Feedback Requested" — the photographer's ask,
@@ -12583,6 +12706,41 @@ export default class NpnCritiqueReplyModal extends Component {
                       {{on "click" this.togglePinnedFeedback}}
                     >{{if
                         this._pinnedFeedbackExpanded
+                        (i18n "npn_critique_reply.modal.pinned_feedback_show_less")
+                        (i18n "npn_critique_reply.modal.pinned_feedback_show_more")
+                      }}</button>
+                  {{/if}}
+                </div>
+              {{/if}}
+
+              {{! Pinned photographer's intent (artistic requests only) —
+                  what they said the image is about, kept beside the ask so
+                  crop / processing suggestions get measured against what
+                  the photographer was going for. Clamped tighter than the
+                  ask (2 lines); the full text lives in the notes panel. }}
+              {{#if this.pinnedIntentField}}
+                <div
+                  class="npn-critique-reply-modal__pinned-request
+                    npn-critique-reply-modal__pinned-request--intent
+                    {{if this._pinnedIntentEmpty '--empty'}}"
+                >
+                  <span
+                    class="npn-critique-reply-modal__pinned-request-label"
+                  >{{this.pinnedIntentLabel}}</span>
+                  <div
+                    class="npn-critique-reply-modal__pinned-request-body cooked
+                      {{if this._pinnedIntentExpanded '' '--clamped'}}"
+                    {{didInsert this.setupPinnedIntent}}
+                  >
+                    {{this._pinnedIntentCooked}}
+                  </div>
+                  {{#if this._pinnedIntentOverflows}}
+                    <button
+                      type="button"
+                      class="btn-flat btn-small npn-critique-reply-modal__pinned-request-toggle"
+                      {{on "click" this.togglePinnedIntent}}
+                    >{{if
+                        this._pinnedIntentExpanded
                         (i18n "npn_critique_reply.modal.pinned_feedback_show_less")
                         (i18n "npn_critique_reply.modal.pinned_feedback_show_more")
                       }}</button>
@@ -12961,9 +13119,7 @@ export default class NpnCritiqueReplyModal extends Component {
                       @onSetup={{this.setupEditorManipulation}}
                       @topicId={{this.topic.id}}
                       @categoryId={{this.topic.category_id}}
-                      @placeholder={{i18n
-                        "npn_critique_reply.modal.textarea_placeholder"
-                      }}
+                      @placeholder={{this.overallCritiquePlaceholder}}
                       @disabled={{this.isPosting}}
                       @showLink={{false}}
                       @textAreaId="npn-critique-reply-textarea"
@@ -13202,6 +13358,13 @@ export default class NpnCritiqueReplyModal extends Component {
               <p class="npn-critique-reply-modal__preview-subtitle">{{i18n
                   "npn_critique_reply.modal.preview_header_subtitle"
                 }}</p>
+              {{! Artistic requests: one last nudge before posting. A
+                  reminder only — never blocks Post. }}
+              {{#if this.artisticPreviewReminder}}
+                <p class="npn-critique-reply-modal__preview-focus-reminder">
+                  {{this.artisticPreviewReminder}}
+                </p>
+              {{/if}}
             </header>
             <div class="npn-critique-reply-modal__preview-body">
               {{! General critique section — shows the prose that

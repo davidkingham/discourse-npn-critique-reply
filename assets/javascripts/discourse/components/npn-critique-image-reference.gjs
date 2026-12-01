@@ -926,8 +926,14 @@ export default class NpnCritiqueImageReference extends Component {
               <input
                 type="text"
                 class="npn-critique-image-reference__note-popover-input"
-                placeholder={{i18n
-                  "npn_critique_reply.visual_notes.area_note_popover_placeholder"
+                placeholder={{if
+                  @artisticFocus
+                  (i18n
+                    "npn_critique_reply.visual_notes.artistic_attention_popover_placeholder"
+                  )
+                  (i18n
+                    "npn_critique_reply.visual_notes.area_note_popover_placeholder"
+                  )
                 }}
                 value={{@pendingAttentionPullPopoverText}}
                 autocomplete="off"
@@ -1129,8 +1135,12 @@ export default class NpnCritiqueImageReference extends Component {
               <input
                 type="text"
                 class="npn-critique-image-reference__note-popover-input"
-                placeholder={{i18n
-                  "npn_critique_reply.visual_notes.crop_popover_placeholder"
+                placeholder={{if
+                  @artisticFocus
+                  (i18n
+                    "npn_critique_reply.visual_notes.artistic_crop_popover_placeholder"
+                  )
+                  (i18n "npn_critique_reply.visual_notes.crop_popover_placeholder")
                 }}
                 value={{@pendingCropPopoverText}}
                 autocomplete="off"

@@ -157,6 +157,18 @@ en:
         pinned_feedback_label: "Feedback requested"
         pinned_feedback_show_more: "Show more"
         pinned_feedback_show_less: "Show less"
+        # Artistic / Expressive focus guidance. Shown only when the
+        # photographer asked for artistic feedback on an image (not
+        # projects). `_named` variants take the photographer's first name
+        # (or display name / username); the bare keys are the fallback when
+        # no name is available. Composition and processing stay in scope —
+        # the copy asks that suggestions be tied to the mood, not dropped.
+        artistic_focus:
+          directive_named: "%{name} asked for artistic feedback. Start with how the image feels to you. If you suggest a crop or processing change, say how it would change the mood."
+          directive: "The photographer asked for artistic feedback. Start with how the image feels to you. If you suggest a crop or processing change, say how it would change the mood."
+          textarea_placeholder: "What does this image make you feel, and what does it say to you?"
+          preview_reminder_named: "%{name} asked for artistic feedback. Does your critique say how the image felt to you?"
+          preview_reminder: "The photographer asked for artistic feedback. Does your critique say how the image felt to you?"
         # Section headings for the Photographer's Notes panel when it is
         # built from the submission's structured fields. Keyed by the
         # heading id (see structuredNotesFields in the modal).
@@ -681,6 +693,10 @@ en:
         crop_popover_title: "Crop suggestion"
         crop_popover_dialog_label: "Add a note for this crop suggestion"
         crop_popover_placeholder: "Why this crop?"
+        # Crop / Attention note placeholders when the photographer asked for
+        # Artistic / Expressive feedback — ties the mark back to the mood.
+        artistic_crop_popover_placeholder: "How does this crop change the feeling?"
+        artistic_attention_popover_placeholder: "How does this affect the feeling of the image?"
         crop_ratio_label: "Aspect ratio"
         crop_ratio_free: "Free"
         # Eye Path / Visual Flow tool

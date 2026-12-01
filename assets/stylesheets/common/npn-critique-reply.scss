@@ -1444,6 +1444,54 @@
     }
   }
 
+  // Photographer's-intent pin (artistic requests): a quieter sibling of the
+  // ask — neutral accent, tighter clamp — so the ask stays the lead.
+  &__pinned-request--intent {
+    border-left-color: var(--primary-low-mid);
+
+    .npn-critique-reply-modal__pinned-request-body.--clamped {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+
+    // "About this image" prose can embed uploads; line-clamp doesn't clamp
+    // replaced content, so a single image would push the editor off-screen.
+    // The pin is a text excerpt — media stays in the notes panel.
+    .npn-critique-reply-modal__pinned-request-body {
+      img,
+      video,
+      iframe,
+      .lightbox-wrapper,
+      .onebox {
+        display: none;
+      }
+    }
+
+    // Nothing but media in the field → no pin at all.
+    &.--empty {
+      display: none;
+    }
+  }
+
+  // Artistic-focus directive under the request pills: one quiet line of
+  // instruction, not a callout box.
+  &__focus-directive {
+    // Own full-width row under the request grid (avatar | heading / bar).
+    grid-column: 1 / -1;
+    margin: 0.35em 0 0;
+    font-size: var(--font-down-1);
+    line-height: 1.4;
+    color: var(--primary-high);
+  }
+
+  &__preview-focus-reminder {
+    margin: 0.5em 0 0;
+    padding-left: 0.7em;
+    border-left: 2px solid var(--tertiary);
+    font-size: var(--font-0);
+    color: var(--primary);
+  }
+
   &__pinned-request-toggle.btn {
     align-self: flex-start;
     padding: 0;
