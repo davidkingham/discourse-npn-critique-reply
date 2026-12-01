@@ -7,21 +7,25 @@ import Composer from "discourse/models/composer";
 import Draft from "discourse/models/draft";
 import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
-import { shortDisplayName } from "../lib/npn-critique-reply-display-name";
+import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
 import {
   isCritiqueEligible,
   isCritiqueTopic,
-} from "../lib/npn-critique-reply-eligibility";
-import { footerReplyLabelFor } from "../lib/npn-critique-reply-footer-labels";
+} from "../lib/npn-critique-reply-eligibility.js";
+import { footerReplyLabelFor } from "../lib/npn-critique-reply-footer-labels.js";
 import {
   mentionBlock,
+  mentionLayout,
+  mentionLayoutNoticeSilenced,
+  raiseComposerMessageWhenOpen,
   unansweredCritics,
-} from "../lib/npn-critique-reply-unanswered";
+  unmentionedUsernames,
+} from "../lib/npn-critique-reply-unanswered.js";
 import NpnCritiqueReplyModal, {
   CRITIQUE_POSTED_EVENT,
   DRAFT_CHANGED_EVENT,
-} from "./modal/npn-critique-reply-modal";
-import NpnCritiqueReplyStartButton from "./npn-critique-reply-start-button";
+} from "./modal/npn-critique-reply-modal.gjs";
+import NpnCritiqueReplyStartButton from "./npn-critique-reply-start-button.gjs";
 
 // The topic footer's reply area, rendered into
 // `topic-footer-main-buttons-before-create`.
@@ -86,36 +90,8 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
     this.appEvents.off("post:created", this, "_onPostCreated");
   }
 
-  _onDraftChanged({ topicId, hasDraft } = {}) {
-    if (topicId && topicId === this.topic?.id) {
-      this._hasDraftOverride = !!hasDraft;
-    }
-  }
-
-  _onCritiquePosted({ topicId } = {}) {
-    if (topicId && topicId === this.topic?.id) {
-      this._postedOverride = true;
-    }
-  }
-
-  // Core fires this after the normal composer creates a post. (The
-  // api-initializer's own `post:created` handler updates the author's
-  // list of critics still waiting.)
-  _onPostCreated(post) {
-    if (post?.topic_id && post.topic_id === this.topic?.id) {
-      this._postedOverride = true;
-    }
-  }
-
   get topic() {
     return this.args.outletArgs?.topic;
-  }
-
-  // Serializer values are plain properties on the topic model, which core
-  // overwrites in place when it reloads the topic. Reading through `get`
-  // subscribes to that, so the buttons follow a reload.
-  _topicValue(key) {
-    return this.topic ? get(this.topic, key) : undefined;
   }
 
   // The outlet also renders in footers where core hides its own Reply
@@ -265,16 +241,14 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
     getOwner(this).lookup("controller:topic")?.replyToPost();
   }
 
-  // One reply addressed to everyone still waiting. Mentions already in
-  // the text (an open composer, or a saved draft) aren't repeated.
-  _mentionBlock(existing = "") {
-    return mentionBlock(this.unansweredCritics, existing);
-  }
-
+  // One reply addressed to everyone still waiting: an @mention each, in
+  // the author's preferred layout. Mentions already in the text (an open
+  // composer, or a saved draft) aren't repeated.
   @action
   async respondToCritiques() {
     const topic = this.topic;
     const composer = getOwner(this).lookup("service:composer");
+    const layout = mentionLayout();
 
     // A reply to this topic is already open → add the missing mentions to
     // it rather than replacing what the author has written.
@@ -282,10 +256,17 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
       composer.model?.topic?.id === topic.id &&
       composer.model.action === Composer.REPLY
     ) {
-      const block = this._mentionBlock(composer.model.reply ?? "");
+      const usernames = unmentionedUsernames(
+        this.unansweredCritics,
+        composer.model.reply ?? ""
+      );
       composer.model.set("composeState", Composer.OPEN);
-      if (block) {
-        this.appEvents.trigger("composer:insert-block", block);
+      if (usernames.length > 0) {
+        this.appEvents.trigger(
+          "composer:insert-block",
+          mentionBlock(this.unansweredCritics, composer.model.reply ?? "")
+        );
+        this._offerLayoutSwitch(usernames, layout);
       }
       return;
     }
@@ -308,9 +289,61 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
     } catch {
       // No readable draft — start from the mentions alone.
     }
-    const block = this._mentionBlock(existing);
+    const usernames = unmentionedUsernames(this.unansweredCritics, existing);
+    const block = mentionBlock(this.unansweredCritics, existing);
     opts.reply = [existing.trimEnd(), block].filter(Boolean).join("\n\n");
+
+    this._offerLayoutSwitch(usernames, layout);
     composer.open(opts);
+  }
+
+  _onDraftChanged({ topicId, hasDraft } = {}) {
+    if (topicId && topicId === this.topic?.id) {
+      this._hasDraftOverride = !!hasDraft;
+    }
+  }
+
+  _onCritiquePosted({ topicId } = {}) {
+    if (topicId && topicId === this.topic?.id) {
+      this._postedOverride = true;
+    }
+  }
+
+  // Core fires this after the normal composer creates a post. (The
+  // api-initializer's own `post:created` handler updates the author's
+  // list of critics still waiting.)
+  _onPostCreated(post) {
+    if (post?.topic_id && post.topic_id === this.topic?.id) {
+      this._postedOverride = true;
+    }
+  }
+
+  // Serializer values are plain properties on the topic model, which core
+  // overwrites in place when it reloads the topic. Reading through `get`
+  // subscribes to that, so the buttons follow a reload.
+  _topicValue(key) {
+    return this.topic ? get(this.topic, key) : undefined;
+  }
+
+  // After pre-filling two or more names, offer the other layout (one per
+  // line ↔ all on one line). Pointless for a single name.
+  _offerLayoutSwitch(usernames, layout) {
+    if (usernames.length < 2 || mentionLayoutNoticeSilenced()) {
+      return;
+    }
+    const topicId = this.topic.id;
+    raiseComposerMessageWhenOpen({
+      appEvents: this.appEvents,
+      composer: getOwner(this).lookup("service:composer"),
+      isMine: (model) => model.topic?.id === topicId,
+      info: {
+        id: "npn-mention-layout",
+        templateName: "npn-mention-layout",
+        extraClass: "npn-mention-layout-message",
+        usernames,
+        layout,
+      },
+    });
   }
 
   <template>
@@ -322,8 +355,8 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
               class="btn-primary topic-footer-button npn-footer-reply__btn npn-footer-reply__respond"
               @action={{this.respondToCritiques}}
               @icon="reply-all"
-              @translatedLabel={{this.respondLabel}}
               @title="npn_critique_reply.footer.respond_title"
+              @translatedLabel={{this.respondLabel}}
             />
             <DButton
               class="btn-transparent npn-footer-reply__quick"
@@ -361,8 +394,8 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
               class="btn-primary topic-footer-button npn-footer-reply__btn npn-footer-reply__reply"
               @action={{this.replyToTopic}}
               @icon="reply"
-              @translatedLabel={{this.replyLabel}}
               @title="topic.reply.help"
+              @translatedLabel={{this.replyLabel}}
             />
           {{/if}}
         </span>

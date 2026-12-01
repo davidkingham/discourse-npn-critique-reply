@@ -3,19 +3,20 @@ import { buildQuote } from "discourse/lib/quote";
 import Composer from "discourse/models/composer";
 import Draft from "discourse/models/draft";
 import { i18n } from "discourse-i18n";
-import NpnCritiqueReplyModal from "../components/modal/npn-critique-reply-modal";
-import NpnCombineRepliesMessage from "../components/npn-combine-replies-message";
-import NpnComposerRequestHint from "../components/npn-composer-request-hint";
-import NpnCritiqueDock from "../components/npn-critique-dock";
-import NpnCritiqueReplyFooterButtons from "../components/npn-critique-reply-footer-buttons";
-import NpnCritiqueReplyInvitationPanel from "../components/npn-critique-reply-invitation-panel";
-import NpnEditVisualCritiqueButton from "../components/npn-edit-visual-critique-button";
-import NpnReplyToNameButton from "../components/npn-reply-to-name-button";
-import { decorateCriticueReplyAnnotations } from "../lib/npn-critique-reply-annotation-badges";
-import annotationPillExtension from "../lib/npn-critique-reply-annotation-pill-extension";
-import { isCritiqueEligible } from "../lib/npn-critique-reply-eligibility";
-import { markAnswered } from "../lib/npn-critique-reply-unanswered";
-import { decorateVoiceWalkthrough } from "../lib/npn-critique-reply-voice-walkthrough";
+import NpnCritiqueReplyModal from "../components/modal/npn-critique-reply-modal.gjs";
+import NpnCombineRepliesMessage from "../components/npn-combine-replies-message.gjs";
+import NpnComposerRequestHint from "../components/npn-composer-request-hint.gjs";
+import NpnCritiqueDock from "../components/npn-critique-dock.gjs";
+import NpnCritiqueReplyFooterButtons from "../components/npn-critique-reply-footer-buttons.gjs";
+import NpnCritiqueReplyInvitationPanel from "../components/npn-critique-reply-invitation-panel.gjs";
+import NpnEditVisualCritiqueButton from "../components/npn-edit-visual-critique-button.gjs";
+import NpnMentionLayoutMessage from "../components/npn-mention-layout-message.gjs";
+import NpnReplyToNameButton from "../components/npn-reply-to-name-button.gjs";
+import { decorateCriticueReplyAnnotations } from "../lib/npn-critique-reply-annotation-badges.js";
+import annotationPillExtension from "../lib/npn-critique-reply-annotation-pill-extension.js";
+import { isCritiqueEligible } from "../lib/npn-critique-reply-eligibility.js";
+import { markAnswered } from "../lib/npn-critique-reply-unanswered.js";
+import { decorateVoiceWalkthrough } from "../lib/npn-critique-reply-voice-walkthrough.js";
 
 // Wires up three things:
 //
@@ -296,6 +297,9 @@ export default apiInitializer((api) => {
     "composer-message-components",
     ({ value: components }) => {
       components["npn-combine-replies"] = NpnCombineRepliesMessage;
+      // One name per line ↔ all names on one line, offered right after
+      // "Respond to critiques" pre-fills the mentions.
+      components["npn-mention-layout"] = NpnMentionLayoutMessage;
     }
   );
 

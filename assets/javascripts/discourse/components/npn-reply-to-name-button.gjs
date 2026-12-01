@@ -1,19 +1,19 @@
 import Component from "@glimmer/component";
 import { action } from "@ember/object";
-import { next } from "@ember/runloop";
 import { service } from "@ember/service";
 import Composer from "discourse/models/composer";
 import DButton from "discourse/ui-kit/d-button";
 import dConcatClass from "discourse/ui-kit/helpers/d-concat-class";
 import { i18n } from "discourse-i18n";
-import { shortDisplayName } from "../lib/npn-critique-reply-display-name";
+import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
 import {
   isCombiningAuthor,
   mentionedUsernames,
+  raiseComposerMessageWhenOpen,
   replyInProgress,
   unansweredCritics,
-} from "../lib/npn-critique-reply-unanswered";
-import { combineRepliesDeclined } from "./npn-combine-replies-message";
+} from "../lib/npn-critique-reply-unanswered.js";
+import { combineRepliesDeclined } from "./npn-combine-replies-message.gjs";
 
 // Replacement for core's post-menu Reply button
 // (frontend/discourse/app/components/post/menu/buttons/reply.gjs) that
@@ -171,22 +171,19 @@ export default class NpnReplyToNameButton extends Component {
     if (others.length === 0) {
       return;
     }
-    const { appEvents, composer } = this;
-    appEvents.one("composer:opened", () => {
-      // The open may have been for something else entirely (a draft
-      // prompt, another topic) — only speak up for this reply.
-      if (composer.model?.post?.id !== post.id) {
-        return;
-      }
-      next(() =>
-        appEvents.trigger("composer-messages:create", {
-          id: "npn-combine-replies",
-          templateName: "npn-combine-replies",
-          extraClass: "npn-combine-replies-message",
-          critics: others,
-          topicId,
-        })
-      );
+    // Only speak up if the composer that opens is this reply (it may
+    // turn out to be a draft prompt, or another topic).
+    raiseComposerMessageWhenOpen({
+      appEvents: this.appEvents,
+      composer: this.composer,
+      isMine: (model) => model.post?.id === post.id,
+      info: {
+        id: "npn-combine-replies",
+        templateName: "npn-combine-replies",
+        extraClass: "npn-combine-replies-message",
+        critics: others,
+        topicId,
+      },
     });
   }
 
@@ -202,13 +199,13 @@ export default class NpnReplyToNameButton extends Component {
       ...attributes
       @action={{this.reply}}
       @icon={{this.icon}}
-      @translatedLabel={{if this.showLabel this.label}}
       @title="post.controls.reply"
       @translatedAriaLabel={{i18n
         "post.sr_reply_to"
         post_number=@post.post_number
         username=@post.username
       }}
+      @translatedLabel={{if this.showLabel this.label}}
     />
   </template>
 }

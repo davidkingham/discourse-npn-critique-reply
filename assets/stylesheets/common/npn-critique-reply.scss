@@ -144,9 +144,11 @@
   }
 }
 
-// "Answer everyone in one post?" composer notice
-// (npn-combine-replies-message.gjs).
-.npn-combine-replies {
+// Composer notices: "Answer everyone in one post?"
+// (npn-combine-replies-message.gjs) and the mention layout switch
+// (npn-mention-layout-message.gjs).
+.npn-combine-replies,
+.npn-mention-layout {
   h3 {
     margin-top: 0;
   }

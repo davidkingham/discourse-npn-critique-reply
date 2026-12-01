@@ -48,6 +48,16 @@ en:
         heading: "The photographer asked for"
         artistic: "Start with how the image feels to you. If you suggest a crop or processing change, say how it would change the mood."
 
+      # Composer notice after "Respond to critiques" pre-fills the names:
+      # switch between one name per line and all names on one line.
+      mention_layout:
+        body_lines: "Names are added one per line, so you can answer each person. Prefer them together? Your choice is remembered."
+        body_inline: "Names are added on one line. Prefer one per line, with room to answer each person? Your choice is remembered."
+        to_inline: "Put names on one line"
+        to_lines: "Put each name on its own line"
+        dont_ask: "Don't ask again"
+        next_time: "You've already started writing, so nothing was moved. Names will use the new layout next time."
+
       # Composer notice for a topic author who starts replying to one
       # critic while others are still waiting.
       combine_replies:
