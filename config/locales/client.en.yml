@@ -40,6 +40,14 @@ en:
       added_to_reply: "Added %{name} to your reply"
       already_in_reply: "%{name} is already in your reply"
 
+      # What the photographer asked for, at the top of the regular reply
+      # composer on critique topics (npn-composer-request-hint.gjs).
+      # `heading_named` takes the photographer's short display name.
+      composer_hint:
+        heading_named: "%{name} asked for"
+        heading: "The photographer asked for"
+        artistic: "Start with how the image feels to you. If you suggest a crop or processing change, say how it would change the mood."
+
       # Composer notice for a topic author who starts replying to one
       # critic while others are still waiting.
       combine_replies:

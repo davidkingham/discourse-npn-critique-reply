@@ -82,6 +82,68 @@
   }
 }
 
+// What the photographer asked for, at the top of the native reply
+// composer (npn-composer-request-hint.gjs). One quiet strip: heading +
+// style/focus pills, an optional focus line, and the ask clamped to two
+// lines so it never eats the writing area (full text on hover, and in the
+// topic itself).
+.npn-composer-request-hint {
+  margin-bottom: 0.5em;
+  padding: 0.35em 0.7em;
+  border-left: 2px solid var(--tertiary);
+  background: var(--primary-very-low);
+  font-size: var(--font-down-1);
+  line-height: 1.4;
+
+  &__summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3em 0.5em;
+  }
+
+  &__heading {
+    font-weight: 700;
+    color: var(--primary-high);
+  }
+
+  &__pill {
+    padding: 0.05em 0.55em;
+    border: 1px solid var(--primary-low-mid);
+    border-radius: 1em;
+    color: var(--primary-high);
+    white-space: nowrap;
+  }
+
+  &__focus {
+    margin: 0.25em 0 0;
+    color: var(--primary);
+  }
+
+  &__ask {
+    display: -webkit-box;
+    margin-top: 0.25em;
+    overflow: hidden;
+    color: var(--primary-high);
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+
+    > * {
+      margin: 0;
+    }
+
+    // Text excerpt only: line-clamp doesn't clamp replaced content.
+    img,
+    video,
+    iframe,
+    .lightbox-wrapper,
+    .onebox {
+      display: none;
+    }
+  }
+}
+
 // "Answer everyone in one post?" composer notice
 // (npn-combine-replies-message.gjs).
 .npn-combine-replies {

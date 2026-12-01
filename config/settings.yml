@@ -72,6 +72,13 @@ plugins:
     default: true
     client: true
 
+  # Shows what the photographer asked for (style, focus, feedback
+  # requested) at the top of the native composer when someone replies to
+  # a critique topic without the Critique Workspace.
+  npn_critique_reply_composer_request_hint:
+    default: true
+    client: true
+
   # Per-post Reply buttons read "Reply to <name>".
   npn_critique_reply_named_reply_buttons:
     default: true

@@ -5,6 +5,7 @@ import Draft from "discourse/models/draft";
 import { i18n } from "discourse-i18n";
 import NpnCritiqueReplyModal from "../components/modal/npn-critique-reply-modal";
 import NpnCombineRepliesMessage from "../components/npn-combine-replies-message";
+import NpnComposerRequestHint from "../components/npn-composer-request-hint";
 import NpnCritiqueDock from "../components/npn-critique-dock";
 import NpnCritiqueReplyFooterButtons from "../components/npn-critique-reply-footer-buttons";
 import NpnCritiqueReplyInvitationPanel from "../components/npn-critique-reply-invitation-panel";
@@ -208,6 +209,12 @@ export default apiInitializer((api) => {
   // route), so the single dock instance lives for the session and shows
   // itself only when a critique is minimized on the topic being viewed.
   api.renderInOutlet("below-footer", NpnCritiqueDock);
+
+  // What the photographer asked for, at the top of the native composer —
+  // so the request is in front of someone who hits Reply instead of
+  // opening the Critique Workspace. The component gates itself (setting,
+  // critique topic, reply to the topic/OP, not the author).
+  api.renderInOutlet("before-composer-fields", NpnComposerRequestHint);
 
   api.decorateCookedElement(decorateCriticueReplyAnnotations, {
     id: "npn-critique-reply-annotation-badges",

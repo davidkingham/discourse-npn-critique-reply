@@ -1,0 +1,171 @@
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import didInsert from "@ember/render-modifiers/modifiers/did-insert";
+import didUpdate from "@ember/render-modifiers/modifiers/did-update";
+import { service } from "@ember/service";
+import { trustHTML } from "@ember/template";
+import { cook } from "discourse/lib/text";
+import Composer from "discourse/models/composer";
+import { i18n } from "discourse-i18n";
+import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
+import { isCritiqueTopic } from "../lib/npn-critique-reply-eligibility.js";
+import {
+  critiqueStyleLabel,
+  feedbackFocusLabel,
+} from "../lib/npn-critique-reply-labels.js";
+
+// A compact reminder of what the photographer asked for, shown at the top
+// of the NATIVE composer when someone replies to a critique topic without
+// the Critique Workspace. The workspace pins the request beside its own
+// editor; this keeps the same ask in front of people who just hit Reply.
+//
+// Rendered in the `before-composer-fields` outlet (`@outletArgs.model` is
+// the composer model). Shown only for a new reply aimed at the photograph
+// itself — the topic or its first post — by someone other than the
+// photographer. Replies to another member's post are conversation, not a
+// critique, and the author answering critics doesn't need their own ask.
+//
+// Reaction-style submissions have no pinned ask by design (their notes are
+// hidden for an unbiased first impression), so those show the style/focus
+// line only.
+export default class NpnComposerRequestHint extends Component {
+  @service currentUser;
+  @service siteSettings;
+
+  cookFeedback = async () => {
+    // Never write tracked state synchronously inside the render that
+    // read it.
+    await Promise.resolve();
+    const raw = this.feedbackRaw;
+    if (!raw || this._cookedFor === raw) {
+      return;
+    }
+    let html = "";
+    try {
+      const cooked = await cook(raw);
+      html = cooked?.toString?.() ?? String(cooked ?? "");
+    } catch {
+      // A failed cook just means no excerpt; the style/focus line still shows.
+    }
+    if (this.isDestroying) {
+      return;
+    }
+    this._cooked = trustHTML(html);
+    this._cookedFor = raw;
+  };
+  @tracked _cooked = null;
+
+  // The raw text `_cooked` was built from, so a stale cook from a previous
+  // topic never shows while the composer is reused.
+  @tracked _cookedFor = null;
+
+  get model() {
+    return this.args.outletArgs?.model;
+  }
+
+  get topic() {
+    return this.model?.topic;
+  }
+
+  get metadata() {
+    const t = this.topic;
+    return t?.get?.("npn_critique_reply") ?? t?.npn_critique_reply ?? null;
+  }
+
+  get show() {
+    const { model, topic, siteSettings } = this;
+    if (
+      !siteSettings.npn_critique_reply_enabled ||
+      !siteSettings.npn_critique_reply_composer_request_hint ||
+      !model ||
+      !topic ||
+      model.action !== Composer.REPLY
+    ) {
+      return false;
+    }
+    if (model.post && model.post.post_number !== 1) {
+      return false;
+    }
+    if (!this.currentUser || this.currentUser.id === topic.user_id) {
+      return false;
+    }
+    if (!isCritiqueTopic({ topic, siteSettings })) {
+      return false;
+    }
+    return !!(this.styleLabel || this.focusLabel || this.feedbackRaw);
+  }
+
+  get styleLabel() {
+    return critiqueStyleLabel(this.metadata?.critique_style);
+  }
+
+  get focusLabel() {
+    return feedbackFocusLabel(this.metadata?.feedback_focus);
+  }
+
+  get heading() {
+    const name = shortDisplayName(
+      this.topic?.details?.created_by,
+      this.siteSettings
+    );
+    return name
+      ? i18n("npn_critique_reply.composer_hint.heading_named", { name })
+      : i18n("npn_critique_reply.composer_hint.heading");
+  }
+
+  // Same rule as the workspace: Artistic / Expressive on an image (projects
+  // have their own cohesion-oriented guidance).
+  get focusHint() {
+    const m = this.metadata;
+    return m?.feedback_focus === "artistic_expressive" &&
+      m?.submission_type !== "project_critique"
+      ? i18n("npn_critique_reply.composer_hint.artistic")
+      : null;
+  }
+
+  get feedbackRaw() {
+    const t = this.topic;
+    const raw =
+      t?.get?.("npn_feedback_requested") ?? t?.npn_feedback_requested ?? "";
+    return raw.trim().length > 0 ? raw.trim() : null;
+  }
+
+  get feedbackCooked() {
+    return this._cookedFor === this.feedbackRaw ? this._cooked : null;
+  }
+
+  <template>
+    {{#if this.show}}
+      <div
+        class="npn-composer-request-hint"
+        {{didInsert this.cookFeedback}}
+        {{didUpdate this.cookFeedback this.feedbackRaw}}
+      >
+        <div class="npn-composer-request-hint__summary">
+          <span
+            class="npn-composer-request-hint__heading"
+          >{{this.heading}}</span>
+          {{#if this.styleLabel}}
+            <span
+              class="npn-composer-request-hint__pill"
+            >{{this.styleLabel}}</span>
+          {{/if}}
+          {{#if this.focusLabel}}
+            <span
+              class="npn-composer-request-hint__pill"
+            >{{this.focusLabel}}</span>
+          {{/if}}
+        </div>
+        {{#if this.focusHint}}
+          <p class="npn-composer-request-hint__focus">{{this.focusHint}}</p>
+        {{/if}}
+        {{#if this.feedbackCooked}}
+          <div
+            class="npn-composer-request-hint__ask cooked"
+            title={{this.feedbackRaw}}
+          >{{this.feedbackCooked}}</div>
+        {{/if}}
+      </div>
+    {{/if}}
+  </template>
+}
