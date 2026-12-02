@@ -120,27 +120,18 @@
     color: var(--primary);
   }
 
+  // The ask as one plain-text block (flattened in the component), so the
+  // two-line clamp can't be broken by nested paragraphs or theme styles
+  // for cooked content.
   &__ask {
     display: -webkit-box;
-    margin-top: 0.25em;
+    margin: 0.25em 0 0;
+    padding: 0;
     overflow: hidden;
     color: var(--primary-high);
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
-
-    > * {
-      margin: 0;
-    }
-
-    // Text excerpt only: line-clamp doesn't clamp replaced content.
-    img,
-    video,
-    iframe,
-    .lightbox-wrapper,
-    .onebox {
-      display: none;
-    }
   }
 }
 

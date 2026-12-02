@@ -3,7 +3,6 @@ import { tracked } from "@glimmer/tracking";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import { service } from "@ember/service";
-import { trustHTML } from "@ember/template";
 import { cook } from "discourse/lib/text";
 import Composer from "discourse/models/composer";
 import { i18n } from "discourse-i18n";
@@ -50,7 +49,16 @@ export default class NpnComposerRequestHint extends Component {
     if (this.isDestroying) {
       return;
     }
-    this._cooked = trustHTML(html);
+    // Flatten the cooked ask to ONE run of plain text. Clamping cooked,
+    // multi-paragraph HTML with line-clamp is unreliable: the paragraphs
+    // after the clamp point can paint over the clamped line. A single text
+    // block clamps cleanly, and markdown syntax is already resolved.
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    holder
+      .querySelectorAll("img, video, iframe, aside, .lightbox-wrapper")
+      .forEach((el) => el.remove());
+    this._cooked = holder.textContent.replace(/\s+/g, " ").trim();
     this._cookedFor = raw;
   };
   @tracked _cooked = null;
@@ -160,10 +168,10 @@ export default class NpnComposerRequestHint extends Component {
           <p class="npn-composer-request-hint__focus">{{this.focusHint}}</p>
         {{/if}}
         {{#if this.feedbackCooked}}
-          <div
-            class="npn-composer-request-hint__ask cooked"
+          <p
+            class="npn-composer-request-hint__ask"
             title={{this.feedbackRaw}}
-          >{{this.feedbackCooked}}</div>
+          >{{this.feedbackCooked}}</p>
         {{/if}}
       </div>
     {{/if}}
