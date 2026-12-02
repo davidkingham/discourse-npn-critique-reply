@@ -834,6 +834,10 @@ export default class NpnCritiqueReplyModal extends Component {
   @tracked _pinnedIntentOverflows = false;
   @tracked _pinnedIntentExpanded = false;
   @tracked _pinnedIntentEmpty = false;
+  // Plain-text flattening of each cooked pin, shown while CLAMPED (see
+  // _plainTextFromCooked). The cooked HTML is shown only when expanded.
+  @tracked _pinnedFeedbackText = null;
+  @tracked _pinnedIntentText = null;
   _pinnedIntentEl = null;
   // Attribution data from /posts/:id.json — populated alongside
   // `_opCookedHtml`. Used to build the `[quote="user, post:N, topic:T"]`
@@ -4407,16 +4411,30 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  // didInsert on the pinned-feedback body: cook the ask once, then measure
-  // whether the clamped text overflows (→ whether to show a Show more/less
-  // toggle).
+  // Flatten cooked HTML to ONE run of plain text for the clamped pins.
+  // CSS line-clamp over cooked, multi-paragraph HTML is unreliable: the
+  // paragraphs after the clamp point can paint over the clamped line (seen
+  // in the composer request hint). A single text block clamps cleanly.
+  // Media is dropped — the clamped pin is a text excerpt.
+  _plainTextFromCooked(cooked) {
+    const holder = document.createElement("div");
+    holder.innerHTML = cooked?.toString?.() ?? "";
+    holder
+      .querySelectorAll("img, video, iframe, aside, .lightbox-wrapper")
+      .forEach((el) => el.remove());
+    return holder.textContent.replace(/\s+/g, " ").trim();
+  }
+
+  // didInsert on the CLAMPED pinned-feedback body (re-fires each time the
+  // pin collapses): cook the ask once, then measure whether the clamped
+  // text overflows (→ whether to show a Show more/less toggle).
   @action
   async setupPinnedFeedback(element) {
     this._pinnedFeedbackEl = element;
     if (this._pinnedFeedbackCooked == null && this.pinnedFeedbackRaw) {
-      this._pinnedFeedbackCooked = await this._cookField(
-        this.pinnedFeedbackRaw
-      );
+      const cooked = await this._cookField(this.pinnedFeedbackRaw);
+      this._pinnedFeedbackText = this._plainTextFromCooked(cooked);
+      this._pinnedFeedbackCooked = cooked;
     }
     next(() => this._measurePinnedOverflow());
   }
@@ -4447,16 +4465,18 @@ export default class NpnCritiqueReplyModal extends Component {
     this._pinnedIntentEl = element;
     const raw = this.pinnedIntentField?.raw;
     if (this._pinnedIntentCooked == null && raw) {
-      this._pinnedIntentCooked = await this._cookField(raw);
+      const cooked = await this._cookField(raw);
+      this._pinnedIntentText = this._plainTextFromCooked(cooked);
+      this._pinnedIntentCooked = cooked;
     }
     next(() => {
       const el = this._pinnedIntentEl;
       if (!el || this._destroyed) {
         return;
       }
-      // Media is hidden in the pin (CSS); a field with no text at all
-      // would leave a bare label, so drop the pin entirely.
-      if (this._pinnedIntentCooked != null && !el.textContent.trim()) {
+      // A field with no text at all (media only) would leave a bare
+      // label, so drop the pin entirely.
+      if (this._pinnedIntentCooked != null && !this._pinnedIntentText) {
         this._pinnedIntentEmpty = true;
         return;
       }
@@ -12692,13 +12712,21 @@ export default class NpnCritiqueReplyModal extends Component {
                   >{{i18n
                       "npn_critique_reply.modal.pinned_feedback_label"
                     }}</span>
-                  <div
-                    class="npn-critique-reply-modal__pinned-request-body cooked
-                      {{if this._pinnedFeedbackExpanded '' '--clamped'}}"
-                    {{didInsert this.setupPinnedFeedback}}
-                  >
-                    {{this._pinnedFeedbackCooked}}
-                  </div>
+                  {{! Clamped = flattened plain text (clamps reliably);
+                      expanded = the full cooked ask. Two branches, so the
+                      didInsert re-measures whenever the pin collapses. }}
+                  {{#if this._pinnedFeedbackExpanded}}
+                    <div
+                      class="npn-critique-reply-modal__pinned-request-body cooked"
+                    >
+                      {{this._pinnedFeedbackCooked}}
+                    </div>
+                  {{else}}
+                    <div
+                      class="npn-critique-reply-modal__pinned-request-body --clamped"
+                      {{didInsert this.setupPinnedFeedback}}
+                    >{{this._pinnedFeedbackText}}</div>
+                  {{/if}}
                   {{#if this._pinnedFeedbackOverflows}}
                     <button
                       type="button"
@@ -12727,13 +12755,18 @@ export default class NpnCritiqueReplyModal extends Component {
                   <span
                     class="npn-critique-reply-modal__pinned-request-label"
                   >{{this.pinnedIntentLabel}}</span>
-                  <div
-                    class="npn-critique-reply-modal__pinned-request-body cooked
-                      {{if this._pinnedIntentExpanded '' '--clamped'}}"
-                    {{didInsert this.setupPinnedIntent}}
-                  >
-                    {{this._pinnedIntentCooked}}
-                  </div>
+                  {{#if this._pinnedIntentExpanded}}
+                    <div
+                      class="npn-critique-reply-modal__pinned-request-body cooked"
+                    >
+                      {{this._pinnedIntentCooked}}
+                    </div>
+                  {{else}}
+                    <div
+                      class="npn-critique-reply-modal__pinned-request-body --clamped"
+                      {{didInsert this.setupPinnedIntent}}
+                    >{{this._pinnedIntentText}}</div>
+                  {{/if}}
                   {{#if this._pinnedIntentOverflows}}
                     <button
                       type="button"
