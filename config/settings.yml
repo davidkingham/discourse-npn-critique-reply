@@ -79,6 +79,13 @@ plugins:
     default: true
     client: true
 
+  # "Use critique tools" in the native composer: moves the reply being
+  # written into the Critique Workspace, so nobody has to decide up front
+  # whether they will mark up the image.
+  npn_critique_reply_composer_workspace_button:
+    default: true
+    client: true
+
   # Per-post Reply buttons read "Reply to <name>".
   npn_critique_reply_named_reply_buttons:
     default: true

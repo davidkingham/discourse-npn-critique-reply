@@ -107,6 +107,21 @@
     color: var(--primary-high);
   }
 
+  // "Use critique tools" (npn-composer-open-workspace.gjs), pushed to the
+  // right end of the summary row.
+  &__actions {
+    display: flex;
+    margin-left: auto;
+  }
+
+  // No request to show: just the button, without the strip's chrome.
+  &--bare {
+    display: flex;
+    padding: 0;
+    border-left: 0;
+    background: none;
+  }
+
   &__pill {
     padding: 0.05em 0.55em;
     border: 1px solid var(--primary-low-mid);

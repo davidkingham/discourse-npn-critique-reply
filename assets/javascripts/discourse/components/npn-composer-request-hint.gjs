@@ -12,6 +12,9 @@ import {
   critiqueStyleLabel,
   feedbackFocusLabel,
 } from "../lib/npn-critique-reply-labels.js";
+import NpnComposerOpenWorkspace, {
+  canOpenWorkspaceFromComposer,
+} from "./npn-composer-open-workspace.gjs";
 
 // A compact reminder of what the photographer asked for, shown at the top
 // of the NATIVE composer when someone replies to a critique topic without
@@ -27,6 +30,10 @@ import {
 // Reaction-style submissions have no pinned ask by design (their notes are
 // hidden for an unbiased first impression), so those show the style/focus
 // line only.
+//
+// The strip also carries the "Use critique tools" button that moves the
+// reply into the workspace (npn-composer-open-workspace.gjs). When there
+// is no request to show, the button gets a slim row of its own.
 export default class NpnComposerRequestHint extends Component {
   @service currentUser;
   @service siteSettings;
@@ -103,6 +110,14 @@ export default class NpnComposerRequestHint extends Component {
     return !!(this.styleLabel || this.focusLabel || this.feedbackRaw);
   }
 
+  get canOpenWorkspace() {
+    return canOpenWorkspaceFromComposer({
+      model: this.model,
+      siteSettings: this.siteSettings,
+      currentUser: this.currentUser,
+    });
+  }
+
   get styleLabel() {
     return critiqueStyleLabel(this.metadata?.critique_style);
   }
@@ -163,6 +178,9 @@ export default class NpnComposerRequestHint extends Component {
               class="npn-composer-request-hint__pill"
             >{{this.focusLabel}}</span>
           {{/if}}
+          <span class="npn-composer-request-hint__actions">
+            <NpnComposerOpenWorkspace @model={{this.model}} />
+          </span>
         </div>
         {{#if this.focusHint}}
           <p class="npn-composer-request-hint__focus">{{this.focusHint}}</p>
@@ -173,6 +191,12 @@ export default class NpnComposerRequestHint extends Component {
             title={{this.feedbackRaw}}
           >{{this.feedbackCooked}}</p>
         {{/if}}
+      </div>
+    {{else if this.canOpenWorkspace}}
+      <div class="npn-composer-request-hint npn-composer-request-hint--bare">
+        <span class="npn-composer-request-hint__actions">
+          <NpnComposerOpenWorkspace @model={{this.model}} />
+        </span>
       </div>
     {{/if}}
   </template>

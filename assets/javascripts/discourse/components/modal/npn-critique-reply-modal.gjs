@@ -1801,7 +1801,12 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._destroyed) {
       return;
     }
-    const quote = this.args.model?.initialQuote;
+    // `initialText` is a reply moved over from the native composer (the
+    // "Use critique tools" button, npn-composer-open-workspace.gjs). Same
+    // treatment as a quote: it joins the Overall Critique, after anything
+    // a restored draft already holds.
+    const quote =
+      this.args.model?.initialQuote || this.args.model?.initialText;
     if (!quote) {
       return;
     }
@@ -1812,7 +1817,8 @@ export default class NpnCritiqueReplyModal extends Component {
     // critique field stays un-highlighted after the modal appears. Once the
     // writing surface is mounted, pull focus into it and land the caret on a
     // fresh line just below the seeded quote so the critic can start typing.
-    this._focusCaretBelowColdStartQuote();
+    // Moved-in text has no quote to sit below: caret straight to the end.
+    this._focusCaretBelowColdStartQuote(12, !this.args.model?.initialQuote);
   }
 
   // Cold-start companion to the in-modal quote flow. When a quote opens the
@@ -1822,14 +1828,14 @@ export default class NpnCritiqueReplyModal extends Component {
   // seeded quote (rich path) or at the end of the text (textarea / DEditor
   // markdown path). Self-cancels if the modal tears down or the surface
   // never appears; non-fatal on any error.
-  _focusCaretBelowColdStartQuote(attemptsLeft = 12) {
+  _focusCaretBelowColdStartQuote(attemptsLeft = 12, toEnd = false) {
     if (this._destroyed) {
       return;
     }
     const retry = () => {
       if (attemptsLeft > 0) {
         setTimeout(
-          () => this._focusCaretBelowColdStartQuote(attemptsLeft - 1),
+          () => this._focusCaretBelowColdStartQuote(attemptsLeft - 1, toEnd),
           30
         );
       }
@@ -1848,11 +1854,13 @@ export default class NpnCritiqueReplyModal extends Component {
         // The seeded quote lands at the END of the document; grab the last
         // top-level quote/blockquote node's closing position.
         let quoteEnd = null;
-        state.doc.forEach((node, offset) => {
-          if (node.type === quote || node.type === blockquote) {
-            quoteEnd = offset + node.nodeSize;
-          }
-        });
+        if (!toEnd) {
+          state.doc.forEach((node, offset) => {
+            if (node.type === quote || node.type === blockquote) {
+              quoteEnd = offset + node.nodeSize;
+            }
+          });
+        }
         let tr = state.tr;
         let caret;
         if (quoteEnd === null) {

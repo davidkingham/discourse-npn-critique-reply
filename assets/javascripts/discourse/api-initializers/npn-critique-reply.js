@@ -5,6 +5,10 @@ import Draft from "discourse/models/draft";
 import { i18n } from "discourse-i18n";
 import NpnCritiqueReplyModal from "../components/modal/npn-critique-reply-modal.gjs";
 import NpnCombineRepliesMessage from "../components/npn-combine-replies-message.gjs";
+import {
+  canOpenWorkspaceFromComposer,
+  moveReplyToWorkspace,
+} from "../components/npn-composer-open-workspace.gjs";
 import NpnComposerRequestHint from "../components/npn-composer-request-hint.gjs";
 import NpnCritiqueDock from "../components/npn-critique-dock.gjs";
 import NpnCritiqueReplyFooterButtons from "../components/npn-critique-reply-footer-buttons.gjs";
@@ -216,6 +220,27 @@ export default apiInitializer((api) => {
   // opening the Critique Workspace. The component gates itself (setting,
   // critique topic, reply to the topic/OP, not the author).
   api.renderInOutlet("before-composer-fields", NpnComposerRequestHint);
+
+  // "Use critique tools" in the composer toolbar's options menu: moves
+  // the reply being written into the workspace. Twin of the button in the
+  // request strip above, which core covers with the editor on phones
+  // while typing.
+  api.addComposerToolbarPopupMenuOption({
+    name: "npn-open-critique-workspace",
+    icon: "far-pen-to-square",
+    label: "npn_critique_reply.composer_workspace.button",
+    condition: (composer) =>
+      canOpenWorkspaceFromComposer({
+        model: composer.model,
+        siteSettings: quoteSettings,
+        currentUser: quoteCurrentUser,
+      }),
+    action: () =>
+      moveReplyToWorkspace(
+        api.container.lookup("service:composer"),
+        api.container.lookup("service:modal")
+      ),
+  });
 
   api.decorateCookedElement(decorateCriticueReplyAnnotations, {
     id: "npn-critique-reply-annotation-badges",
