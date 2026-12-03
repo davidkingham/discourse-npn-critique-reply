@@ -17,10 +17,24 @@ const HEIGHT_KEY = "composer-image-height";
 
 const DEFAULT_HEIGHT = 280;
 const MIN_HEIGHT = 80;
-// Room the rest of the composer needs around the image: title bar, the
-// request strip, a usable writing area, toolbar and buttons. Mirrors the
-// `20rem` in the stylesheet's max-height for `.npn-composer-image`.
-const COMPOSER_CHROME = 320;
+// Room the composer needs besides the image and whatever else shares
+// the top of the composer with it: title bar, a usable writing area,
+// toolbar and buttons. The "whatever else" (the request strip, the
+// submissions plugin's project strip) is measured, since it varies.
+const COMPOSER_BASE = 260;
+// Used until that measurement exists. Same as the stylesheet's fallback.
+const DEFAULT_RESERVE = 320;
+
+// App event another plugin fires to show one image here, opening the
+// panel if it is closed: `{ topicId, number }`, where `number` is the
+// project image number ("4", "A1"). The submissions plugin's composer
+// thumbnail strip is the caller.
+export const SHOW_COMPOSER_IMAGE_EVENT =
+  "npn-critique-reply:show-composer-image";
+
+export function projectViewKey(number) {
+  return `p:${String(number).toUpperCase()}`;
+}
 
 // Collapsed unless the member has opened it before (per browser).
 export function composerImageOpen() {
@@ -35,8 +49,9 @@ export function setComposerImageOpen(open) {
 // every version of the primary image (original, revisions) followed by
 // the submission's other images. Empty when there is nothing to show.
 //
-// Project critiques are left out: the submissions plugin already pins a
-// thumbnail strip of the project to the composer.
+// On a project critique the views are the project's images, labelled by
+// number ("4", "A1"). The submissions plugin's thumbnail strip, pinned to
+// the same composer, opens them here too (see SHOW_COMPOSER_IMAGE_EVENT).
 export function composerImageViews(topic, siteSettings) {
   if (
     !topic ||
@@ -47,6 +62,18 @@ export function composerImageViews(topic, siteSettings) {
   }
   const metadata =
     topic.get?.("npn_critique_reply") ?? topic.npn_critique_reply ?? null;
+  const project =
+    topic.get?.("npn_project_images") ?? topic.npn_project_images ?? null;
+  if (project?.originals?.length) {
+    return [...project.originals, ...(project.alternates ?? [])]
+      .filter((image) => image?.url)
+      .map((image) => ({
+        key: projectViewKey(image.number),
+        url: image.url,
+        label: String(image.number),
+      }));
+  }
+  // A project with no image data to show (older, text-only submissions).
   if (metadata?.submission_type === "project_critique") {
     return [];
   }
@@ -106,7 +133,9 @@ function defaultViewKey(topic) {
 //     trade image height against writing height; the composer's own top
 //     edge still sizes the whole thing.
 //   - Pills switch between versions (original, revisions) and the other
-//     images of a multi-image submission.
+//     images of a multi-image submission, or a project's images. The
+//     strip owns which one is selected (`@selectedKey` / `@onSelect`), so
+//     a request from outside the panel can pick one too.
 //   - Clicking the image opens core's lightbox.
 //
 // The stylesheet caps the image so it can never squeeze the writing area
@@ -118,14 +147,16 @@ export default class NpnComposerImagePanel extends Component {
   @service appEvents;
 
   @tracked height = this._storedHeight();
-  @tracked _selectedKey = null;
+  @tracked reserve = DEFAULT_RESERVE;
 
+  _observer = null;
   _grownTo = null;
   _heightBeforeGrow = null;
   _drag = null;
 
   willDestroy() {
     super.willDestroy(...arguments);
+    this._observer?.disconnect();
     this._giveBackComposerHeight();
   }
 
@@ -135,7 +166,7 @@ export default class NpnComposerImagePanel extends Component {
 
   get selected() {
     const views = this.views;
-    const wanted = this._selectedKey ?? defaultViewKey(this.args.topic);
+    const wanted = this.args.selectedKey ?? defaultViewKey(this.args.topic);
     return views.find((view) => view.key === wanted) ?? views[0] ?? null;
   }
 
@@ -149,13 +180,18 @@ export default class NpnComposerImagePanel extends Component {
     return this.views.length > 1;
   }
 
+  // `--npn-composer-image-reserve` feeds the stylesheet's max-height: how
+  // much of the composer everything but the image needs.
   get style() {
-    return trustHTML(`height: ${Math.round(this.height)}px;`);
+    return trustHTML(
+      `height: ${Math.round(this.height)}px; ` +
+        `--npn-composer-image-reserve: ${Math.round(this.reserve)}px;`
+    );
   }
 
   @action
   select(view) {
-    this._selectedKey = view.key;
+    this.args.onSelect?.(view.key);
   }
 
   @action
@@ -166,7 +202,18 @@ export default class NpnComposerImagePanel extends Component {
   // Core's default reply composer (255px) has no room for an image, so
   // make room once when the panel opens.
   @action
-  makeRoom() {
+  makeRoom(panel) {
+    // Keep the reserve current as the neighbours change (the project
+    // strip collapsing, the request loading).
+    const fields = panel.closest(".composer-fields");
+    if (fields && window.ResizeObserver) {
+      this._observer = new ResizeObserver(() =>
+        this._measureReserve(panel, fields)
+      );
+      this._observer.observe(fields);
+    }
+    this._measureReserve(panel, fields);
+
     const model = this.composer.model;
     const control = document.getElementById("reply-control");
     if (!model || !control) {
@@ -180,7 +227,7 @@ export default class NpnComposerImagePanel extends Component {
       ? declared
       : control.getBoundingClientRect().height;
     const wanted = Math.min(
-      this.height + COMPOSER_CHROME,
+      this.height + this.reserve,
       window.innerHeight - 60
     );
     if (current >= wanted) {
@@ -242,6 +289,22 @@ export default class NpnComposerImagePanel extends Component {
     // the next drag starts where this one visibly ended.
     this.height = Math.max(MIN_HEIGHT, panel.getBoundingClientRect().height);
     store.set({ key: HEIGHT_KEY, value: String(Math.round(this.height)) });
+  }
+
+  // Everything in the composer's top area except this panel, plus the
+  // fixed base. Subtracting the panel's own height keeps this stable
+  // while the panel itself is resized.
+  _measureReserve(panel, fields) {
+    if (!fields || this.isDestroying) {
+      return;
+    }
+    const others =
+      fields.getBoundingClientRect().height -
+      panel.getBoundingClientRect().height;
+    const reserve = COMPOSER_BASE + Math.max(0, others);
+    if (Math.abs(reserve - this.reserve) > 1) {
+      this.reserve = reserve;
+    }
   }
 
   _storedHeight() {

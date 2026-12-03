@@ -91,12 +91,18 @@
   display: flex;
   flex-direction: column;
 
-  // The inline height is the member's preference; this cap keeps ~20rem
-  // of the composer for everything else (title bar, request strip, a
-  // usable writing area, toolbar, buttons) however short the composer is
-  // dragged. Mirrors COMPOSER_CHROME in the component.
+  // The inline height is the member's preference; this cap keeps room
+  // for everything else in the composer (title bar, request strip, the
+  // project strip, a usable writing area, toolbar, buttons) however short
+  // the composer is dragged. The component measures that room and passes
+  // it as --npn-composer-image-reserve.
   min-height: 5rem;
-  max-height: max(5rem, calc(var(--composer-height, 255px) - 20rem));
+  max-height: max(
+    5rem,
+    calc(
+      var(--composer-height, 255px) - var(--npn-composer-image-reserve, 20rem)
+    )
+  );
   margin-bottom: 0.5em;
 
   &__pills {

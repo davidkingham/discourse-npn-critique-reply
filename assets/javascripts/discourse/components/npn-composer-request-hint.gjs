@@ -17,7 +17,9 @@ import {
 import NpnComposerImagePanel, {
   composerImageOpen,
   composerImageViews,
+  projectViewKey,
   setComposerImageOpen,
+  SHOW_COMPOSER_IMAGE_EVENT,
 } from "./npn-composer-image-panel.gjs";
 import NpnComposerOpenWorkspace, {
   canOpenWorkspaceFromComposer,
@@ -52,6 +54,7 @@ export default class NpnComposerRequestHint extends Component {
   @service currentUser;
   @service siteSettings;
   @service site;
+  @service appEvents;
 
   cookFeedback = async () => {
     // Never write tracked state synchronously inside the render that
@@ -85,11 +88,27 @@ export default class NpnComposerRequestHint extends Component {
   };
 
   @tracked _imageOpen = composerImageOpen();
+
+  // Which image the panel shows (a view key), or null for its default.
+  // Held with the topic it was chosen on, so it can't carry over when the
+  // composer is reused for another topic.
+  @tracked _imageChoice = null;
+
   @tracked _cooked = null;
 
   // The raw text `_cooked` was built from, so a stale cook from a previous
   // topic never shows while the composer is reused.
   @tracked _cookedFor = null;
+
+  constructor() {
+    super(...arguments);
+    this.appEvents.on(SHOW_COMPOSER_IMAGE_EVENT, this, "_showImage");
+  }
+
+  willDestroy() {
+    super.willDestroy(...arguments);
+    this.appEvents.off(SHOW_COMPOSER_IMAGE_EVENT, this, "_showImage");
+  }
 
   get model() {
     return this.args.outletArgs?.model;
@@ -194,10 +213,36 @@ export default class NpnComposerRequestHint extends Component {
     return this._cookedFor === this.feedbackRaw ? this._cooked : null;
   }
 
+  get imageKey() {
+    const choice = this._imageChoice;
+    return choice && choice.topicId === this.topic?.id ? choice.key : null;
+  }
+
   @action
   toggleImage() {
     this._imageOpen = !this._imageOpen;
     setComposerImageOpen(this._imageOpen);
+  }
+
+  @action
+  selectImage(key) {
+    this._imageChoice = { topicId: this.topic?.id, key };
+  }
+
+  // A project thumbnail was clicked in the submissions plugin's strip:
+  // show that image, opening the panel if needed.
+  _showImage({ topicId, number } = {}) {
+    if (!this.imageAvailable || topicId !== this.topic?.id) {
+      return;
+    }
+    const key = projectViewKey(number);
+    if (!this.imageViews.some((view) => view.key === key)) {
+      return;
+    }
+    this.selectImage(key);
+    if (!this._imageOpen) {
+      this.toggleImage();
+    }
   }
 
   <template>
@@ -269,7 +314,12 @@ export default class NpnComposerRequestHint extends Component {
       </div>
     {{/if}}
     {{#if this.imageOpen}}
-      <NpnComposerImagePanel @topic={{this.topic}} @views={{this.imageViews}} />
+      <NpnComposerImagePanel
+        @onSelect={{this.selectImage}}
+        @selectedKey={{this.imageKey}}
+        @topic={{this.topic}}
+        @views={{this.imageViews}}
+      />
     {{/if}}
   </template>
 }
