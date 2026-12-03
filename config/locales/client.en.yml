@@ -54,6 +54,16 @@ en:
         button: "Use critique tools"
         title: "Move this reply into the Critique Workspace to mark up the image. What you have written comes with you."
 
+      # The photograph inside the native reply composer
+      # (npn-composer-image-panel.gjs).
+      composer_image:
+        show: "Show image"
+        hide: "Hide image"
+        image_n: "Image %{n}"
+        choose: "Choose which image to view"
+        full_size: "View full size"
+        resize: "Drag to resize the image"
+
       # Composer notice after "Respond to critiques" pre-fills the names:
       # switch between one name per line and all names on one line.
       mention_layout:

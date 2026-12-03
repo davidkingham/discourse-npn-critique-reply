@@ -84,6 +84,93 @@
   }
 }
 
+// The photograph inside the native reply composer
+// (npn-composer-image-panel.gjs): optional pills, the image, and a drag
+// bar that trades image height against writing height.
+.npn-composer-image {
+  display: flex;
+  flex-direction: column;
+
+  // The inline height is the member's preference; this cap keeps ~20rem
+  // of the composer for everything else (title bar, request strip, a
+  // usable writing area, toolbar, buttons) however short the composer is
+  // dragged. Mirrors COMPOSER_CHROME in the component.
+  min-height: 5rem;
+  max-height: max(5rem, calc(var(--composer-height, 255px) - 20rem));
+  margin-bottom: 0.5em;
+
+  &__pills {
+    display: flex;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 0.3em;
+    margin-bottom: 0.35em;
+  }
+
+  &__pill {
+    padding: 0.1em 0.7em;
+    border: 1px solid var(--primary-low-mid);
+    border-radius: 1em;
+    font-size: var(--font-down-1);
+    color: var(--primary-high);
+    background: transparent;
+    cursor: pointer;
+
+    &.is-selected {
+      border-color: var(--tertiary);
+      color: var(--secondary);
+      background: var(--tertiary);
+    }
+  }
+
+  &__frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    background: var(--primary-low);
+  }
+
+  &__link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    cursor: zoom-in;
+  }
+
+  &__img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+
+  // Drag bar: a slim strip with a short grip line, like core's own
+  // composer handle.
+  &__handle {
+    position: relative;
+    flex-shrink: 0;
+    height: 10px;
+    cursor: row-resize;
+    touch-action: none;
+
+    &::after {
+      position: absolute;
+      top: 4px;
+      left: calc(50% - 1.25rem);
+      width: 2.5rem;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--primary-low-mid);
+      content: "";
+    }
+
+    &:hover::after {
+      background: var(--tertiary);
+    }
+  }
+}
+
 // What the photographer asked for, at the top of the native reply
 // composer (npn-composer-request-hint.gjs). One quiet strip: heading +
 // style/focus pills, an optional focus line, and the ask clamped to two
@@ -113,6 +200,7 @@
   // right end of the summary row.
   &__actions {
     display: flex;
+    gap: 0.4em;
     margin-left: auto;
   }
 

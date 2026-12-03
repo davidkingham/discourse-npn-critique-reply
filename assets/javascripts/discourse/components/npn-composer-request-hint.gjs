@@ -1,10 +1,12 @@
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
+import { action } from "@ember/object";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import { service } from "@ember/service";
 import { cook } from "discourse/lib/text";
 import Composer from "discourse/models/composer";
+import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
 import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
 import { isCritiqueTopic } from "../lib/npn-critique-reply-eligibility.js";
@@ -12,6 +14,11 @@ import {
   critiqueStyleLabel,
   feedbackFocusLabel,
 } from "../lib/npn-critique-reply-labels.js";
+import NpnComposerImagePanel, {
+  composerImageOpen,
+  composerImageViews,
+  setComposerImageOpen,
+} from "./npn-composer-image-panel.gjs";
 import NpnComposerOpenWorkspace, {
   canOpenWorkspaceFromComposer,
 } from "./npn-composer-open-workspace.gjs";
@@ -34,9 +41,17 @@ import NpnComposerOpenWorkspace, {
 // The strip also carries the "Use critique tools" button that moves the
 // reply into the workspace (npn-composer-open-workspace.gjs). When there
 // is no request to show, the button gets a slim row of its own.
+//
+// It also owns the Show/Hide image button and the image panel beneath it
+// (npn-composer-image-panel.gjs). The image is offered on every reply to
+// a critique topic, to the author and on replies to other posts too, so
+// it can show when the request itself does not. Collapsed by default; the
+// choice is remembered per browser. Not on phones, where core slides the
+// editor over this part of the composer while typing.
 export default class NpnComposerRequestHint extends Component {
   @service currentUser;
   @service siteSettings;
+  @service site;
 
   cookFeedback = async () => {
     // Never write tracked state synchronously inside the render that
@@ -68,6 +83,8 @@ export default class NpnComposerRequestHint extends Component {
     this._cooked = holder.textContent.replace(/\s+/g, " ").trim();
     this._cookedFor = raw;
   };
+
+  @tracked _imageOpen = composerImageOpen();
   @tracked _cooked = null;
 
   // The raw text `_cooked` was built from, so a stale cook from a previous
@@ -108,6 +125,26 @@ export default class NpnComposerRequestHint extends Component {
       return false;
     }
     return !!(this.styleLabel || this.focusLabel || this.feedbackRaw);
+  }
+
+  get imageViews() {
+    const model = this.model;
+    if (!model || model.action !== Composer.REPLY || this.site.mobileView) {
+      return [];
+    }
+    return composerImageViews(this.topic, this.siteSettings);
+  }
+
+  get imageAvailable() {
+    return this.imageViews.length > 0;
+  }
+
+  get imageOpen() {
+    return this.imageAvailable && this._imageOpen;
+  }
+
+  get showBareActions() {
+    return this.canOpenWorkspace || this.imageAvailable;
   }
 
   get canOpenWorkspace() {
@@ -157,6 +194,12 @@ export default class NpnComposerRequestHint extends Component {
     return this._cookedFor === this.feedbackRaw ? this._cooked : null;
   }
 
+  @action
+  toggleImage() {
+    this._imageOpen = !this._imageOpen;
+    setComposerImageOpen(this._imageOpen);
+  }
+
   <template>
     {{#if this.show}}
       <div
@@ -179,6 +222,19 @@ export default class NpnComposerRequestHint extends Component {
             >{{this.focusLabel}}</span>
           {{/if}}
           <span class="npn-composer-request-hint__actions">
+            {{#if this.imageAvailable}}
+              <DButton
+                aria-expanded={{if this.imageOpen "true" "false"}}
+                class="btn-default btn-small npn-composer-image-toggle"
+                @action={{this.toggleImage}}
+                @icon="image"
+                @label={{if
+                  this.imageOpen
+                  "npn_critique_reply.composer_image.hide"
+                  "npn_critique_reply.composer_image.show"
+                }}
+              />
+            {{/if}}
             <NpnComposerOpenWorkspace @model={{this.model}} />
           </span>
         </div>
@@ -192,12 +248,28 @@ export default class NpnComposerRequestHint extends Component {
           >{{this.feedbackCooked}}</p>
         {{/if}}
       </div>
-    {{else if this.canOpenWorkspace}}
+    {{else if this.showBareActions}}
       <div class="npn-composer-request-hint npn-composer-request-hint--bare">
         <span class="npn-composer-request-hint__actions">
+          {{#if this.imageAvailable}}
+            <DButton
+              aria-expanded={{if this.imageOpen "true" "false"}}
+              class="btn-default btn-small npn-composer-image-toggle"
+              @action={{this.toggleImage}}
+              @icon="image"
+              @label={{if
+                this.imageOpen
+                "npn_critique_reply.composer_image.hide"
+                "npn_critique_reply.composer_image.show"
+              }}
+            />
+          {{/if}}
           <NpnComposerOpenWorkspace @model={{this.model}} />
         </span>
       </div>
+    {{/if}}
+    {{#if this.imageOpen}}
+      <NpnComposerImagePanel @topic={{this.topic}} @views={{this.imageViews}} />
     {{/if}}
   </template>
 }

@@ -86,6 +86,12 @@ plugins:
     default: true
     client: true
 
+  # Collapsible, resizable view of the photograph inside the native reply
+  # composer on critique topics (desktop and tablet).
+  npn_critique_reply_composer_image_panel:
+    default: true
+    client: true
+
   # Per-post Reply buttons read "Reply to <name>".
   npn_critique_reply_named_reply_buttons:
     default: true
