@@ -785,7 +785,8 @@ export function normalizeAttentionPullAnnotation(raw) {
 // Area-note normalizer. Same geometry validation as attention_pull —
 // the in-memory model and label namespace are identical — but emits
 // `kind: "area_note"` so new annotations are stored in the canonical
-// post-unification shape. Path-shape and ellipse-shape both supported.
+// post-unification shape. Path, ellipse and rectangle shapes supported
+// (ellipse and rectangle share the same bounding-box geometry).
 export function normalizeAreaNoteAnnotation(raw) {
   if (!raw || typeof raw !== "object") {
     return null;
@@ -821,7 +822,8 @@ export function normalizeAreaNoteAnnotation(raw) {
   return {
     id,
     kind: ANNOTATION_KINDS.AREA_NOTE,
-    shape: "ellipse",
+    // "rectangle" is the drag-a-box variant; anything else is the oval.
+    shape: raw.shape === "rectangle" ? "rectangle" : "ellipse",
     label,
     x_pct: xPct,
     y_pct: yPct,
@@ -871,6 +873,7 @@ export function attentionPullsToAnnotations(pulls) {
         : {
             id: pull.id ?? `area_note_${idCounter}`,
             label: pull.label,
+            shape: pull.shape,
             x_pct: pull.xPct,
             y_pct: pull.yPct,
             width_pct: pull.widthPct,
@@ -924,14 +927,20 @@ export function annotationsToAttentionPulls(payload) {
           : [],
       });
     } else {
-      out.push({
+      const pull = {
         id: a.id,
         label: a.label,
         xPct: a.x_pct,
         yPct: a.y_pct,
         widthPct: a.width_pct,
         heightPct: a.height_pct,
-      });
+      };
+      // Ovals carry no `shape` in memory (the long-standing model);
+      // only the rectangle variant is tagged.
+      if (a.shape === "rectangle") {
+        pull.shape = "rectangle";
+      }
+      out.push(pull);
     }
   }
   return out;

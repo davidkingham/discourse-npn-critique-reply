@@ -539,11 +539,16 @@ function drawAttentionPullsOnCanvas(ctx, pulls, width, height) {
     if (rx <= 0 || ry <= 0) {
       continue;
     }
+    // Oval, or the Area tool's Rectangle shape (same bounding box).
+    const traceShape =
+      pull.shape === "rectangle"
+        ? () => ctx.rect(cx - rx, cy - ry, rx * 2, ry * 2)
+        : () => ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
 
     // White halo stroke (under everything). Outer dark drop-shadow
     // gives the halo a soft edge that reads on high-key images.
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    traceShape();
     ctx.setLineDash([]);
     ctx.strokeStyle = secondary;
     ctx.lineWidth = haloWidth;
@@ -552,7 +557,7 @@ function drawAttentionPullsOnCanvas(ctx, pulls, width, height) {
 
     // Translucent amber fill.
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    traceShape();
     ctx.fillStyle = amber;
     // Export tints the region a touch stronger than the editor's 0.12 so
     // the area stays visible on bright photos when the dashed outline softens.
@@ -561,7 +566,7 @@ function drawAttentionPullsOnCanvas(ctx, pulls, width, height) {
 
     // Dashed amber stroke on top.
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    traceShape();
     ctx.setLineDash([dashOn, dashOff]);
     ctx.strokeStyle = amber;
     ctx.lineWidth = strokeWidth;

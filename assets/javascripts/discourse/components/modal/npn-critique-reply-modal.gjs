@@ -758,7 +758,8 @@ export default class NpnCritiqueReplyModal extends Component {
   @tracked _imageZoomAvailable = false;
   _imageZoomOpen = null;
 
-  // -- Area shape sub-mode (Draw Area vs Oval) -------------------------
+  // -- Area shape sub-mode (Draw Area / Oval / Rectangle) --------------
+  // Rectangle is Oval's twin: the same diagonal drag, kept as a box.
   //
   // Draw Area is the primary mode — the user loosely outlines the
   // region and the system smooths/closes the shape. Oval is the
@@ -6265,6 +6266,11 @@ export default class NpnCritiqueReplyModal extends Component {
       if (this.areaShapeMode === "oval") {
         return i18n("npn_critique_reply.visual_notes.tools_help.area_oval");
       }
+      if (this.areaShapeMode === "rectangle") {
+        return i18n(
+          "npn_critique_reply.visual_notes.tools_help.area_rectangle"
+        );
+      }
       if (this.areaShapeMode === "path") {
         return i18n("npn_critique_reply.visual_notes.tools_help.area_draw");
       }
@@ -7141,7 +7147,7 @@ export default class NpnCritiqueReplyModal extends Component {
   // — never re-inserted for additional markers.
   @action
   setAreaShapeMode(mode) {
-    if (mode !== "oval" && mode !== "path") {
+    if (mode !== "oval" && mode !== "path" && mode !== "rectangle") {
       return;
     }
     this.areaShapeMode = mode;
@@ -7252,6 +7258,12 @@ export default class NpnCritiqueReplyModal extends Component {
       this._allLabelsAcrossImages("attentionPulls")
     );
     const newPull = { id, label, xPct, yPct, widthPct, heightPct };
+    // The stage reports the same dragged box for Oval and Rectangle;
+    // the active shape decides which one it becomes. Ovals stay
+    // untagged (the long-standing in-memory model).
+    if (this.areaShapeMode === "rectangle") {
+      newPull.shape = "rectangle";
+    }
     this.attentionPulls = [...this.attentionPulls, newPull];
     // Newly-placed marker is implicitly the "active" one — mirror
     // the crop pattern of auto-select-on-place so the toolbar's
@@ -12005,6 +12017,27 @@ export default class NpnCritiqueReplyModal extends Component {
                         >
                           {{i18n
                             "npn_critique_reply.visual_notes.area_shape.oval"
+                          }}
+                        </button>
+                        <button
+                          type="button"
+                          class="npn-critique-reply-modal__area-shape-toggle-button
+                            {{if
+                              (eq this.areaShapeMode 'rectangle')
+                              'is-selected'
+                            }}"
+                          aria-pressed={{if
+                            (eq this.areaShapeMode "rectangle")
+                            "true"
+                            "false"
+                          }}
+                          title={{i18n
+                            "npn_critique_reply.visual_notes.area_shape.rectangle_title"
+                          }}
+                          {{on "click" (fn this.setAreaShapeMode "rectangle")}}
+                        >
+                          {{i18n
+                            "npn_critique_reply.visual_notes.area_shape.rectangle"
                           }}
                         </button>
                       </div>

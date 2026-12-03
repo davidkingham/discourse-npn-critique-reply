@@ -332,6 +332,39 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
         )
       end
 
+      # The Area tool's Rectangle shape: same box geometry as the oval,
+      # with `shape` kept so it is redrawn as a rectangle on edit.
+      it "keeps a rectangle area's shape and defaults other areas to ellipse" do
+        areas = [
+          {
+            "id" => "area_note_1",
+            "kind" => "area_note",
+            "shape" => "rectangle",
+            "label" => "A1",
+            "x_pct" => 10,
+            "y_pct" => 10,
+            "width_pct" => 20,
+            "height_pct" => 15,
+          },
+          {
+            "id" => "area_note_2",
+            "kind" => "area_note",
+            "shape" => "hexagon",
+            "label" => "A2",
+            "x_pct" => 50,
+            "y_pct" => 50,
+            "width_pct" => 20,
+            "height_pct" => 15,
+          },
+        ]
+        post_with_visual_notes(visual_notes: valid_visual_notes.merge("annotations" => areas))
+        stored = Post.find(response.parsed_body["post"]["id"]).custom_fields[
+          "npn_visual_notes"
+        ]
+        expect(stored["annotations"].map { |a| a["shape"] }).to eq(%w[rectangle ellipse])
+        expect(stored["annotations"].first).to include("x_pct" => 10, "width_pct" => 20)
+      end
+
       # ---- Direction + Relationship arrows ----------------------------
 
       let(:arrow_visual_notes) do

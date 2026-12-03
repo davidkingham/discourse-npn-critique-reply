@@ -618,8 +618,9 @@ en:
           eye_path: "Choose Stroke or Points, then mark how your eye moves through the image."
           eye_path_stroke: "Drag on the image to draw the path your eye follows."
           eye_path_points: "Click the main stops in order. The path connects them automatically."
-          area: "Choose Oval or Draw Area, then mark the region you want to discuss."
+          area: "Choose Draw Area, Oval or Rectangle, then mark the region you want to discuss."
           area_oval: "Drag an oval around the area you want to discuss."
+          area_rectangle: "Drag from one corner to the opposite corner to box the area you want to discuss."
           area_draw: "Draw around the area you want to discuss. Release to finish the shape."
           arrow: "Drag from where the arrow should start to where it should point."
           relationship: "Drag between two parts of the image to show a visual connection."
@@ -632,6 +633,8 @@ en:
           oval: "Oval"
           draw_area: "Draw Area"
           oval_title: "Drag to draw an oval area"
+          rectangle: "Rectangle"
+          rectangle_title: "Drag diagonally to draw a rectangular area"
           draw_area_title: "Draw a custom area"
         # Retrace replaces a path-shape marker's outline while keeping
         # its label and any associated note text. Visible only when a

@@ -540,7 +540,7 @@ export async function createAnnotationStage({
   pinMoveEnabled = true,
   attentionPullEditEnabled = true,
   strongAreaEditEnabled = true,
-  // "path" (default) or "oval". When "path" + visualMode is
+  // "path" (default), "oval" or "rectangle". When "path" + visualMode is
   // attention_pull or strong_area, drag-to-draw is active.
   areaShapeMode = "path",
   // Eye Path interaction mode — "stroke" (default, drag-to-trace)
@@ -1297,6 +1297,49 @@ export async function createAnnotationStage({
     return bbox;
   }
 
+  // Area markers come as an oval or a rectangle with the same geometry:
+  // a centre plus two radii (half-width / half-height). These three
+  // helpers hide the Konva difference so one renderer serves both. The
+  // rectangle is offset by its half-size so its x/y is the CENTRE, like
+  // an ellipse's — drag bounds, transforms and percent maths are shared.
+  function areaNode(isRect, cx, cy, rx, ry, config) {
+    return isRect
+      ? new Konva.Rect({
+          x: cx,
+          y: cy,
+          width: rx * 2,
+          height: ry * 2,
+          offsetX: rx,
+          offsetY: ry,
+          ...config,
+        })
+      : new Konva.Ellipse({
+          x: cx,
+          y: cy,
+          radiusX: rx,
+          radiusY: ry,
+          ...config,
+        });
+  }
+
+  function radiiOf(node) {
+    return node instanceof Konva.Rect
+      ? { rx: node.width() / 2, ry: node.height() / 2 }
+      : { rx: node.radiusX(), ry: node.radiusY() };
+  }
+
+  function setRadii(node, rx, ry) {
+    if (node instanceof Konva.Rect) {
+      node.width(rx * 2);
+      node.height(ry * 2);
+      node.offsetX(rx);
+      node.offsetY(ry);
+    } else {
+      node.radiusX(rx);
+      node.radiusY(ry);
+    }
+  }
+
   // Attention-pull renderer. Each marker is a soft ellipse:
   //   • white halo ellipse underneath for contrast over any image
   //   • warm amber fill at low opacity (~12%)
@@ -1370,6 +1413,10 @@ export async function createAnnotationStage({
       if (rx <= 0 || ry <= 0) {
         continue;
       }
+      // Rectangle variant: the same three stacked nodes, as Konva.Rects.
+      // `areaNode` + `radiiOf` / `setRadii` below let the rest of this
+      // renderer treat both shapes as "a centre plus two radii".
+      const isRect = pull.shape === "rectangle";
       const isSelected = pull.id === state.selectedAttentionPullId;
       const canEdit =
         isSelected &&
@@ -1398,11 +1445,7 @@ export async function createAnnotationStage({
       const dashOff = Math.max(7, Math.round(shortEdge * 0.011));
       const id = pull.id;
 
-      const haloRef = new Konva.Ellipse({
-        x: cx,
-        y: cy,
-        radiusX: rx,
-        radiusY: ry,
+      const haloRef = areaNode(isRect, cx, cy, rx, ry, {
         stroke: secondary,
         strokeWidth: haloWidth,
         fillEnabled: false,
@@ -1420,11 +1463,7 @@ export async function createAnnotationStage({
       // pass-through (the border below catches selection clicks).
       // After selection the body becomes the drag-to-move target so
       // the user can grab anywhere inside to reposition.
-      const fillBody = new Konva.Ellipse({
-        x: cx,
-        y: cy,
-        radiusX: rx,
-        radiusY: ry,
+      const fillBody = areaNode(isRect, cx, cy, rx, ry, {
         fill: amber,
         opacity: isSelected
           ? AREA_FILL_OPACITY_SELECTED
@@ -1436,8 +1475,9 @@ export async function createAnnotationStage({
         // Clamp the ellipse's CENTER such that the bounding box stays
         // inside the stage. radii are the current radii (pre-scale).
         dragBoundFunc(pos) {
-          const w = fillBody.radiusX() * fillBody.scaleX();
-          const h = fillBody.radiusY() * fillBody.scaleY();
+          const radii = radiiOf(fillBody);
+          const w = radii.rx * fillBody.scaleX();
+          const h = radii.ry * fillBody.scaleY();
           const stageW = stage.width();
           const stageH = stage.height();
           return {
@@ -1466,11 +1506,7 @@ export async function createAnnotationStage({
       // don't need pixel-perfect aim on the thin line. Always
       // listening so unselected markers can be picked by their border.
       const hitWidth = Math.max(14, strokeWidth * 4);
-      const strokeRef = new Konva.Ellipse({
-        x: cx,
-        y: cy,
-        radiusX: rx,
-        radiusY: ry,
+      const strokeRef = areaNode(isRect, cx, cy, rx, ry, {
         stroke: amber,
         strokeWidth,
         dash: isSelected ? [] : [dashOn, dashOff],
@@ -1537,14 +1573,13 @@ export async function createAnnotationStage({
         const syncDecorations = () => {
           const ex = fillBody.x();
           const ey = fillBody.y();
-          const erx = fillBody.radiusX() * fillBody.scaleX();
-          const ery = fillBody.radiusY() * fillBody.scaleY();
+          const radii = radiiOf(fillBody);
+          const erx = radii.rx * fillBody.scaleX();
+          const ery = radii.ry * fillBody.scaleY();
           haloRef.position({ x: ex, y: ey });
-          haloRef.radiusX(erx);
-          haloRef.radiusY(ery);
+          setRadii(haloRef, erx, ery);
           strokeRef.position({ x: ex, y: ey });
-          strokeRef.radiusX(erx);
-          strokeRef.radiusY(ery);
+          setRadii(strokeRef, erx, ery);
           if (labelRef) {
             labelRef.position({
               x: ex - erx + badgeOffset,
@@ -1560,8 +1595,7 @@ export async function createAnnotationStage({
           if (stageW === 0 || stageH === 0) {
             return;
           }
-          const erx = fillBody.radiusX();
-          const ery = fillBody.radiusY();
+          const { rx: erx, ry: ery } = radiiOf(fillBody);
           const ex = fillBody.x();
           const ey = fillBody.y();
           const xPct = Math.max(
@@ -1601,12 +1635,12 @@ export async function createAnnotationStage({
           const sy = fillBody.scaleY();
           fillBody.scaleX(1);
           fillBody.scaleY(1);
-          fillBody.radiusX(Math.max(1, fillBody.radiusX() * sx));
-          fillBody.radiusY(Math.max(1, fillBody.radiusY() * sy));
-          haloRef.radiusX(fillBody.radiusX());
-          haloRef.radiusY(fillBody.radiusY());
-          strokeRef.radiusX(fillBody.radiusX());
-          strokeRef.radiusY(fillBody.radiusY());
+          const baked = radiiOf(fillBody);
+          const brx = Math.max(1, baked.rx * sx);
+          const bry = Math.max(1, baked.ry * sy);
+          setRadii(fillBody, brx, bry);
+          setRadii(haloRef, brx, bry);
+          setRadii(strokeRef, brx, bry);
           emitUpdate();
         });
 
@@ -3872,9 +3906,12 @@ export async function createAnnotationStage({
     // also draws an ellipse — previously the rect preview gave
     // users a "drew a rectangle, got an oval" surprise on release.
     // Crop_suggestion stays as a rectangle (final crop IS a rect).
+    // ...unless the Area tool's Rectangle shape is active, which
+    // finalizes as the box being dragged.
     const isAreaTool =
-      state.visualMode === "attention_pull" ||
-      state.visualMode === "strong_area";
+      (state.visualMode === "attention_pull" ||
+        state.visualMode === "strong_area") &&
+      state.areaShapeMode !== "rectangle";
 
     if (isAreaTool) {
       previewLayer.add(
