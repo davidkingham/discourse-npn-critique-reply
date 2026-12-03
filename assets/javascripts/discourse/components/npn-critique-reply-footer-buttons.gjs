@@ -35,9 +35,15 @@ import NpnCritiqueReplyStartButton from "./npn-critique-reply-start-button.gjs";
 // action chosen by who is looking:
 //
 //   critique topic, not the author, hasn't posted here yet
-//       → [Start a Critique]  "or leave a quick comment"
+//       → [Critique with tools]  [Reply to topic]     (first is primary)
 //   critique topic, not the author, already posted
-//       → [Add another critique]  [Reply to topic]
+//       → [Critique with tools]  [Reply to topic]     (second is primary)
+//     The same pair both times; only the emphasis moves. Critics told us
+//     "Start a Critique" vs "leave a quick comment" was the wrong split:
+//     a written critique without visual notes is not a quick comment. The
+//     real difference is the tools, so that's what the labels say — and a
+//     reply can move into the workspace later ("Use critique tools" in
+//     the composer), so the choice here isn't final.
 //   critique topic, the author, critics still waiting on a response
 //       → [Respond to 3 critiques]  "or reply without mentions"
 //         One reply pre-filled with an @mention per waiting critic, so
@@ -53,9 +59,10 @@ import NpnCritiqueReplyStartButton from "./npn-critique-reply-start-button.gjs";
 // renders nothing the native button is still there. Core offers no hook to
 // relabel or hide that button, hence CSS.
 //
-// On phones core hides every footer label, leaving icons only. The quick
-// comment link therefore carries a reply icon that CSS shows only there,
-// so a plain reply stays reachable on mobile.
+// On phones core hides every footer label, leaving icons only. The quiet
+// "or reply without mentions" link (author's respond mode) therefore
+// carries a reply icon that CSS shows only there, so a plain reply stays
+// reachable on mobile.
 //
 // These buttons deliberately do NOT carry core's `create` class: older
 // theme CSS targets `.btn-primary.create` in the footer to rewrite the
@@ -189,19 +196,13 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
     const override = this.siteSettings.npn_critique_reply_button_label;
     return override && override.trim().length > 0
       ? override
-      : i18n("npn_critique_reply.start_button");
+      : i18n("npn_critique_reply.footer.critique_with_tools");
   }
 
   get startTitle() {
     return this.hasDraft
       ? i18n("npn_critique_reply.resume_button_title")
-      : i18n("npn_critique_reply.start_button_title");
-  }
-
-  get anotherLabel() {
-    return this.hasDraft
-      ? i18n("npn_critique_reply.resume_button")
-      : i18n("npn_critique_reply.footer.another_critique");
+      : i18n("npn_critique_reply.footer.critique_with_tools_title");
   }
 
   get replyLabel() {
@@ -374,11 +375,11 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
               @translatedTitle={{this.startTitle}}
             />
             <DButton
-              class="btn-transparent npn-footer-reply__quick"
+              class="btn-default topic-footer-button npn-footer-reply__btn npn-footer-reply__reply"
               @action={{this.replyToTopic}}
               @icon="reply"
-              @label="npn_critique_reply.footer.quick_comment"
-              @title="npn_critique_reply.footer.quick_comment_title"
+              @title="topic.reply.help"
+              @translatedLabel={{this.replyLabel}}
             />
           {{else}}
             {{#if this.replyFirst}}
@@ -386,7 +387,7 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
                 class="btn-default topic-footer-button npn-footer-reply__btn npn-critique-reply-start"
                 @action={{this.startCritique}}
                 @icon="far-pen-to-square"
-                @translatedLabel={{this.anotherLabel}}
+                @translatedLabel={{this.startLabel}}
                 @translatedTitle={{this.startTitle}}
               />
             {{/if}}

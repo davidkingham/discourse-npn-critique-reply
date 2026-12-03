@@ -80,9 +80,10 @@ en:
       # is looking).
       footer:
         reply_to_topic: "Reply to topic"
-        another_critique: "Add another critique"
-        quick_comment: "or leave a quick comment"
-        quick_comment_title: "Post a normal reply without opening the critique workspace"
+        # The workspace button beside it. Named for what differs from a
+        # plain reply (the tools), not for how serious the reply is.
+        critique_with_tools: "Critique with tools"
+        critique_with_tools_title: "Open the Critique Workspace to write your critique and mark up the image. You can also start with a normal reply and switch to the tools later."
         # Topic author, with critics waiting on a response: one reply
         # pre-filled with an @mention for each of them.
         respond_one: "Respond to %{name}"

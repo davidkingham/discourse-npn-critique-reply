@@ -29,7 +29,11 @@
 
 .npn-footer-reply {
   display: inline-flex;
-  flex-wrap: wrap;
+
+  // Keep the pair on one line: stacked, the two buttons read as unrelated
+  // actions. The share/bookmark buttons beside us wrap instead.
+  flex-shrink: 0;
+  flex-wrap: nowrap;
   align-items: center;
 
   // Same as core's `.create`: stay on the first row when the action
@@ -41,8 +45,8 @@
     white-space: nowrap;
   }
 
-  // "or leave a quick comment" — an escape hatch, deliberately quieter
-  // than a button.
+  // "or reply without mentions" (author's respond mode) — an escape
+  // hatch, deliberately quieter than a button.
   .npn-footer-reply__quick {
     padding-inline: 0.25em;
     font-size: var(--font-down-1);
@@ -60,11 +64,9 @@
     }
   }
 
-  // Phones: core hides every footer label (icons only), so the quick
-  // comment link becomes a plain reply icon button like its neighbours.
+  // Phones: core hides every footer label (icons only), so the quiet
+  // link becomes a plain reply icon button like its neighbours.
   @media (width < 40rem) {
-    flex-shrink: 0;
-    flex-wrap: nowrap;
     gap: 0.75rem;
 
     .npn-footer-reply__quick {

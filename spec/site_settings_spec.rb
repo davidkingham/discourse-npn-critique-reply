@@ -28,7 +28,7 @@ describe SiteSetting do
 
   it "registers npn_critique_reply_button_label" do
     expect(SiteSetting.respond_to?(:npn_critique_reply_button_label)).to eq(true)
-    expect(SiteSetting.defaults[:npn_critique_reply_button_label]).to eq("Start a Critique")
+    expect(SiteSetting.defaults[:npn_critique_reply_button_label]).to eq("")
   end
 
   it "registers the footer reply button settings" do

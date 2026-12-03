@@ -38,7 +38,7 @@ plugins:
     client: true
 
   npn_critique_reply_button_label:
-    default: "Start a Critique"
+    default: ""
     client: true
 
   # The plugin owns the topic footer's reply area: one primary button
