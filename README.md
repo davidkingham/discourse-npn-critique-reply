@@ -83,7 +83,7 @@ All settings live under **Admin → Settings → Plugins** (filter: `npn_critiqu
 | `npn_critique_reply_show_below_op` | `true` | Show the invitation panel below the first post. |
 | `npn_critique_reply_button_label` | "" | Overrides the label of the button that opens the workspace ("Critique with tools" in the footer). |
 | `npn_critique_reply_footer_takeover` | `true` | Footer reply area chosen by viewer: critics see "Critique with tools" and "Reply to topic" side by side (the first highlighted until they have posted, the second after); everyone else sees "Reply to topic" or the category label. Hides the native Reply. Off → Start a Critique beside the native Reply. |
-| `npn_critique_reply_footer_reply_labels` | "" | Footer reply label per category, entries written `category:Label` (id, slug, or `parent/child` slug). Unlisted → "Reply to topic". |
+| `npn_critique_reply_footer_reply_labels` | "" | Footer reply label per category, entries written `category:Label` (id, slug, or `parent/child` slug). Unlisted → "Reply to topic". The first post's Reply button uses the same label (unlisted → "Reply"). |
 | `npn_critique_reply_respond_to_critiques` | `true` | Authors get a "Respond to critiques" footer button: one reply pre-filled with an @mention per unanswered critic. |
 | `npn_critique_reply_combine_replies` | `true` | Authors: "Add <name> to reply" on post buttons while a reply is open, and a composer notice offering to add other waiting critics. |
 | `npn_critique_reply_named_reply_buttons` | `true` | Per-post Reply buttons read "Reply to <name>". |

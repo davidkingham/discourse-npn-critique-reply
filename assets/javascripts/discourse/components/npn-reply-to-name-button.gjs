@@ -6,6 +6,7 @@ import DButton from "discourse/ui-kit/d-button";
 import dConcatClass from "discourse/ui-kit/helpers/d-concat-class";
 import { i18n } from "discourse-i18n";
 import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
+import { footerReplyLabelFor } from "../lib/npn-critique-reply-footer-labels.js";
 import {
   isCombiningAuthor,
   mentionedUsernames,
@@ -104,11 +105,21 @@ export default class NpnReplyToNameButton extends Component {
 
   get label() {
     // Replying to your own post: "Reply to David" reads oddly, keep core's
-    // plain label. Same for the first post: that reply goes to the topic
-    // as a whole, and naming the photographer made members expect a
-    // "replying to" marker that a topic reply never shows.
-    if (!this.displayName || this.isOwnPost || this.post?.post_number === 1) {
+    // plain label.
+    if (!this.displayName || this.isOwnPost) {
       return i18n("topic.reply.title");
+    }
+    // The first post: that reply goes to the topic as a whole, and naming
+    // the photographer made members expect a "replying to" marker that a
+    // topic reply never shows. Say what the footer's reply button says for
+    // this category ("Leave a critique", "Ask a question"), else "Reply".
+    if (this.post?.post_number === 1) {
+      return (
+        footerReplyLabelFor(
+          this.topic?.category,
+          this.siteSettings.npn_critique_reply_footer_reply_labels
+        ) ?? i18n("topic.reply.title")
+      );
     }
     if (this.openReply) {
       return i18n("npn_critique_reply.add_to_reply", {
