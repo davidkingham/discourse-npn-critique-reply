@@ -104,8 +104,10 @@ export default class NpnReplyToNameButton extends Component {
 
   get label() {
     // Replying to your own post: "Reply to David" reads oddly, keep core's
-    // plain label.
-    if (!this.displayName || this.isOwnPost) {
+    // plain label. Same for the first post: that reply goes to the topic
+    // as a whole, and naming the photographer made members expect a
+    // "replying to" marker that a topic reply never shows.
+    if (!this.displayName || this.isOwnPost || this.post?.post_number === 1) {
       return i18n("topic.reply.title");
     }
     if (this.openReply) {
