@@ -1223,6 +1223,12 @@ export default class NpnCritiqueReplyModal extends Component {
   // teardown callback.
   @action
   setupEditorManipulation(textManipulation) {
+    // In Markdown mode core's paste turns copied web formatting into Markdown
+    // and sends it to the main composer ("composer:insert-text"), which isn't
+    // open here, so the paste vanished. With no prefix it goes into this box.
+    if ("eventPrefix" in textManipulation) {
+      textManipulation.eventPrefix = null;
+    }
     this.#textManipulation = textManipulation;
     this.#usingDEditor = true;
 
