@@ -2,7 +2,7 @@
 
 A Discourse plugin that adds a **visual critique workspace** to photo-submission
 topics on Nature Photographers Network (NPN). On an eligible topic it surfaces a
-"Start a Critique" button and an invitation panel that open a large modal where a
+"Critique with tools" button and an invitation panel that open a large modal where a
 critic can annotate the submitted image, write structured feedback, and post it
 as a **normal Discourse reply**.
 
@@ -16,7 +16,7 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 - Shows the submitted image(s) and the photographer's structured request
   ("Feedback Requested", "About this image", …) pinned above the editor.
 - **Visual annotations** on a Konva canvas: crop suggestions, eye-path, area
-  markers, arrows, rotate/flip. The annotated image is flattened to a JPEG and
+  markers (freehand, oval or rectangle), arrows, rotate/flip. The annotated image is flattened to a JPEG and
   posted into the reply; the annotation schema is stored on the post custom
   field `npn_visual_notes` so the critique can be reopened and re-edited.
 - **Processing example** (optional): download the reference image, process it
@@ -30,6 +30,44 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 The reply is created through the standard `PostCreator` / `PostRevisor` (no
 guardian skipping), so critiques are ordinary posts — nothing about reading,
 moderation, search, or backup changes.
+
+## In the regular reply composer
+
+Critics don't have to choose the workspace up front. On a reply to the topic
+or its first post (anyone but the topic author), a strip above the composer
+fields offers:
+
+- **The request**: what the photographer asked for
+  (`npn_critique_reply_composer_request_hint`).
+- **Use critique tools**: moves the reply typed so far into the workspace. The
+  composer closes and its draft is dropped, so the text lives in one place; an
+  existing workspace draft gets the text appended to its Overall Critique. The
+  same action is in the composer toolbar's options menu, because on phones core
+  slides the editor over the strip while typing
+  (`npn_critique_reply_composer_workspace_button`).
+- **Show image**: a collapsible, resizable panel with the submitted image
+  above the editor; click the image for the full-size lightbox. Hidden until
+  opened; the open/closed choice and height are remembered per browser. With
+  several versions or project images, pills switch between them, and the
+  submissions plugin's project thumbnail strip opens the clicked image here
+  (app event `npn-critique-reply:show-composer-image`). Desktop and tablet
+  only (`npn_critique_reply_composer_image_panel`).
+
+## Reply buttons
+
+The plugin owns the reply buttons so each says what it does:
+
+- **Footer**: critics see "Critique with tools" and "Reply to topic" (or the
+  category's label) side by side; the topic author sees "Respond to critiques",
+  which opens one reply pre-filled with an @mention per unanswered critic.
+- **Posts**: "Reply to <name>" on every post except the first. The first post's
+  button replies to the topic as a whole, so it reads the category's label, or
+  plain "Reply".
+
+Core hides the "in reply to" marker on a reply that lands directly below the
+post it answers (site setting `suppress reply directly above`). Members read
+that as the reply having gone to the wrong place; turn the setting off if
+that comes up.
 
 ## Project critiques
 
@@ -82,11 +120,14 @@ All settings live under **Admin → Settings → Plugins** (filter: `npn_critiqu
 | `npn_critique_reply_allowed_group_ids` | "" | Groups whose members may critique (staff always may). |
 | `npn_critique_reply_show_below_op` | `true` | Show the invitation panel below the first post. |
 | `npn_critique_reply_button_label` | "" | Overrides the label of the button that opens the workspace ("Critique with tools" in the footer). |
-| `npn_critique_reply_footer_takeover` | `true` | Footer reply area chosen by viewer: critics see "Critique with tools" and "Reply to topic" side by side (the first highlighted until they have posted, the second after); everyone else sees "Reply to topic" or the category label. Hides the native Reply. Off → Start a Critique beside the native Reply. |
+| `npn_critique_reply_footer_takeover` | `true` | Footer reply area chosen by viewer: critics see "Critique with tools" and "Reply to topic" side by side (the first highlighted until they have posted, the second after); everyone else sees "Reply to topic" or the category label. Hides the native Reply. Off → the workspace button beside the native Reply. |
 | `npn_critique_reply_footer_reply_labels` | "" | Footer reply label per category, entries written `category:Label` (id, slug, or `parent/child` slug). Unlisted → "Reply to topic". The first post's Reply button uses the same label (unlisted → "Reply"). |
 | `npn_critique_reply_respond_to_critiques` | `true` | Authors get a "Respond to critiques" footer button: one reply pre-filled with an @mention per unanswered critic. |
 | `npn_critique_reply_combine_replies` | `true` | Authors: "Add <name> to reply" on post buttons while a reply is open, and a composer notice offering to add other waiting critics. |
-| `npn_critique_reply_named_reply_buttons` | `true` | Per-post Reply buttons read "Reply to <name>". |
+| `npn_critique_reply_named_reply_buttons` | `true` | Per-post Reply buttons read "Reply to <name>" (the first post's reads the category label or "Reply"). |
+| `npn_critique_reply_composer_request_hint` | `true` | Show the photographer's request at the top of the regular reply composer. |
+| `npn_critique_reply_composer_workspace_button` | `true` | "Use critique tools" in the regular reply composer: moves the reply into the workspace. |
+| `npn_critique_reply_composer_image_panel` | `true` | "Show image" in the regular reply composer: collapsible, resizable image panel (desktop and tablet). |
 | `npn_critique_reply_visual_notes_enabled` | `false` | Enable the visual-annotation canvas. |
 | `npn_critique_reply_visual_notes_allowed_group_ids` | "" | Groups allowed to use visual notes (empty → all eligible critics). |
 | `npn_critique_reply_processing_examples_enabled` | `true` | Global gate for the processing-example workflow (per-topic override via the `npn_processing_examples_allowed` custom field written by the submissions form). |
@@ -94,6 +135,8 @@ All settings live under **Admin → Settings → Plugins** (filter: `npn_critiqu
 | `npn_critique_reply_draft_ttl_days` | `30` | How long server drafts are retained. |
 | `npn_critique_reply_rich_editor_experiment` | `true` | Use the WYSIWYG (ProseMirror) critique field; set `false` to fall back to a plain textarea. |
 | `npn_critique_reply_docked_experiment` | `false` | Experimental docked (side-panel) workspace layout. |
+| `npn_critique_reply_voice_note_experiment` | `false` | Experimental voice notes with pointer replay in the workspace. |
+| `npn_critique_reply_voice_note_max_seconds` | `180` | Longest voice note, in seconds. |
 | `npn_critique_reply_fontawesome_pro_light_icons` | `false` | Use FontAwesome Pro light icons (dev environments have no Pro fonts). |
 | `npn_critique_reply_debug_enabled` | `false` | Verbose client/server debug logging. |
 
