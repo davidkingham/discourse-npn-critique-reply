@@ -15,6 +15,13 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 
 - Shows the submitted image(s) and the photographer's structured request
   ("Feedback Requested", "About this image", …) pinned above the editor.
+  The pins show a plain-text excerpt while collapsed (line-clamping formatted,
+  multi-paragraph text overlapped); "Show more" reveals the full formatted
+  text.
+- **Guidance that follows the request**: the "Questions to consider" adapt to
+  the critique style and feedback focus
+  (`lib/npn-critique-reply-prompts.js`). See
+  [Artistic focus guidance](#artistic-focus-guidance).
 - **Visual annotations** on a Konva canvas: crop suggestions, eye-path, area
   markers (freehand, oval or rectangle), arrows, rotate/flip. The annotated image is flattened to a JPEG and
   posted into the reply; the annotation schema is stored on the post custom
@@ -30,6 +37,34 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 The reply is created through the standard `PostCreator` / `PostRevisor` (no
 guardian skipping), so critiques are ordinary posts — nothing about reading,
 moderation, search, or backup changes.
+
+## Artistic focus guidance
+
+Artistic / Expressive requests tended to come back as technical checklists, so
+when an **image** submission has `feedback_focus: artistic_expressive` the
+workspace steers the critic toward the request (`isArtisticFocus` in the
+modal). Composition and processing stay in scope; the copy asks that
+suggestions be tied to how they change the mood. Projects, Technical and
+Artistic + Technical requests are unaffected.
+
+- A directive line under the request pills ("{Name} asked for artistic
+  feedback. Start with how the image feels to you…").
+- A mood-first placeholder in the Overall Critique editor.
+- "Questions to consider" for Standard and In-depth become a sequence: what do
+  you feel, what in the image creates that, would anything deepen it or should
+  it be left alone. The usual "what feels unresolved" closer is dropped, so the
+  request never implies something must be fixed.
+- The photographer's stated intent is pinned beside the ask, labelled with the
+  field's own heading: "What I'm Trying to Express or Explore", else "Why This
+  Image?", else "About This Image". Text only; hidden when the field has none.
+- Crop and Attention note placeholders ask how the mark changes the feeling.
+- A reminder on the preview step. It never blocks posting.
+
+All copy lives under `npn_critique_reply.modal.artistic_focus` and
+`npn_critique_reply.visual_notes.artistic_*` in `client.en.yml`. There is no
+setting; the behaviour keys off the topic's feedback focus. The regular reply
+composer's request strip (below) carries the same one-line guidance, and
+`discourse-npn-submissions` adds a matching line to the generated post.
 
 ## In the regular reply composer
 
