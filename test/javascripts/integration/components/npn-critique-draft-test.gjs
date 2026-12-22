@@ -21,6 +21,7 @@ const TEXT = `${WORKSPACE} textarea`;
 const LAYOUT = `${WORKSPACE}__layout`;
 const POST = `${WORKSPACE}__post`;
 const NOTICE = `${WORKSPACE}__draft-notice`;
+const IMAGE = ".npn-critique-image-reference__img";
 const LOADING = `${WORKSPACE}__loading`;
 const IMAGE_TOOLS = `${WORKSPACE}__left-pane`;
 const RICH_TEXT = `${WORKSPACE} .ProseMirror`;
@@ -136,9 +137,13 @@ module("Integration | Component | npn critique | draft", function (hooks) {
     await click(STAY);
     assert.deepEqual(this.saved, [], "nothing was saved over the old draft");
 
+    const image = find(IMAGE);
+    const editor = find(TEXT);
     this.failure = null;
     await click(TRY_AGAIN);
     assert.dom(NOTICE).doesNotExist();
+    assert.notStrictEqual(find(IMAGE), image, "the photograph loads again too");
+    assert.strictEqual(find(TEXT), editor, "the editor in use stays");
     assert.dom(TEXT).hasValue("The reeds glow.\n\nQuiet water.").isFocused();
     assert.dom(IMAGE_TOOLS).doesNotHaveAttribute("inert");
     assert.dom(POST).isEnabled();

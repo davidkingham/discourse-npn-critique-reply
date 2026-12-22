@@ -85,16 +85,20 @@ async function ensureKonva() {
   if (_konvaPromise) {
     return _konvaPromise;
   }
-  _konvaPromise = loadScript(KONVA_URL).then(() => {
-    if (!window.Konva) {
-      // loadScript resolved but the global never appeared — file is
-      // corrupt, missing, or served as HTML 404. Reset so a retry can
-      // try again on next user interaction.
+  _konvaPromise = loadScript(KONVA_URL)
+    .then(() => {
+      if (!window.Konva) {
+        // loadScript resolved but the global never appeared — file is
+        // corrupt, missing, or served as HTML 404.
+        throw new Error("Konva loaded but window.Konva is not defined");
+      }
+      return window.Konva;
+    })
+    .catch((e) => {
+      // The next image that needs it tries again.
       _konvaPromise = null;
-      throw new Error("Konva loaded but window.Konva is not defined");
-    }
-    return window.Konva;
-  });
+      throw e;
+    });
   return _konvaPromise;
 }
 

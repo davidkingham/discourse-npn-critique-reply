@@ -46,6 +46,24 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css("#reply-control.open .d-editor-input")
   end
 
+  # The editor's own code is loaded on demand too.
+  it "can be written in after it was opened without a connection" do
+    critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:rich])
+    visit topic.url
+    expect(page).to have_css(".npn-critique-reply-invitation-panel__start")
+
+    PageObjects::CDP.new.with_network_disconnected do
+      find(".npn-critique-reply-invitation-panel__start").click
+      expect(page).to have_css(".npn-critique-reply-modal__load-work")
+      expect(page).to have_no_css(".npn-critique-reply-modal .d-editor-input")
+    end
+    find(".npn-critique-reply-modal__load-work").click
+
+    find(".npn-critique-reply-modal .d-editor-input").send_keys("The reeds glow.")
+    expect(page).to have_css(".npn-critique-reply-modal .d-editor-input", text: "The reeds glow.")
+    expect(page).to have_no_css(".npn-critique-reply-modal__load-work")
+  end
+
   # Discourse warns about code that it will break, and stops a test at it.
   it "gives the visual tools to the chosen groups" do
     group = Fabricate(:group)

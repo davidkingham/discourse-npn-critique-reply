@@ -31,7 +31,7 @@ import TextareaTextManipulation, {
 import userSearch from "discourse/lib/user-search";
 import Composer from "discourse/models/composer";
 import Draft from "discourse/models/draft";
-import { and, eq, or } from "discourse/truth-helpers";
+import { and, eq, not, or } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
 import NpnCritiqueImageReference from "../npn-critique-image-reference";
 import NpnCritiqueProcessingExampleImage from "../npn-critique-processing-example-image";
@@ -974,6 +974,11 @@ export default class NpnCritiqueReplyModal extends Component {
   _workSettled = null;
   _workAttempt = 0;
 
+  // What a lost connection can also have kept from loading (see _reloadParts).
+  @tracked reloadingImage = false;
+  @tracked reloadingEditor = false;
+  _focusEditorOnSetup = false;
+
   // Leaving with unsaved work (see confirmLeave):
   //   _savedWork     — the critique as it stood when it was opened, or as
   //                    the server last saved its draft, as JSON. Null until
@@ -1286,7 +1291,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
     // Resume-from-dock asks us to land focus in the writing field;
     // deferred so it wins after DModal's focus-trap setup.
-    if (this.args.model?.focusWriting) {
+    if (this.args.model?.focusWriting || this._focusEditorOnSetup) {
+      this._focusEditorOnSetup = false;
       setTimeout(() => {
         if (this._destroyed) {
           return;
@@ -10172,6 +10178,9 @@ export default class NpnCritiqueReplyModal extends Component {
       settle();
     };
 
+    if (this.workLoadFailed) {
+      this._reloadParts();
+    }
     this.workPending = true;
     this.workLoading = true;
     const slowTimer = setTimeout(
@@ -10224,7 +10233,23 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   startFresh() {
     this._workAttempt++;
+    this._reloadParts();
     this._startWriting();
+  }
+
+  // Without a connection the photograph, its tools and the editor's own code
+  // don't load either, and none of them tries again by itself. An editor that
+  // is there stays, with its cursor and its undo history.
+  _reloadParts() {
+    this.reloadingImage = true;
+    this.reloadingEditor = this.richEditorEnabled && !this.#textManipulation;
+    this._focusEditorOnSetup = this.reloadingEditor;
+    next(() => {
+      if (!this._destroyed) {
+        this.reloadingImage = false;
+        this.reloadingEditor = false;
+      }
+    });
   }
 
   _startWriting() {
@@ -11686,7 +11711,7 @@ export default class NpnCritiqueReplyModal extends Component {
                   @alt={{this.largeImageAlt}}
                   @pointerRecording={{this._voicePointerCapture}}
                 />
-              {{else}}
+              {{else if (not this.reloadingImage)}}
               <NpnCritiqueImageReference
                 @imageUrl={{this.effectiveImageUrl}}
                 @artisticFocus={{this.isArtisticFocus}}
@@ -13743,7 +13768,7 @@ export default class NpnCritiqueReplyModal extends Component {
                       class="npn-critique-reply-modal__editor"
                       data-writing-context="image"
                     />
-                  {{else}}
+                  {{else if (not this.reloadingEditor)}}
                     <DEditor
                       @value={{this.overallCritiqueText}}
                       @change={{this.onOverallCritiqueChange}}
