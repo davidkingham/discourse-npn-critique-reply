@@ -172,7 +172,9 @@ const WRITING_CONTEXT_OVERALL = "overall";
 const WRITING_CONTEXT_IMAGE = "image";
 
 // Tells our own question apart from other messages in the shared dialog.
-const LEAVE_QUESTION_CLASS = "npn-critique-leave-question";
+const QUESTION_CLASS = "npn-critique-leave-question";
+// How long closing waits for the draft to save before it asks.
+const LEAVE_SAVE_MS = 5000;
 
 const PROJECT_VIEW_WALL = "wall";
 const PROJECT_VIEW_FOCUS = "focus";
@@ -964,17 +966,24 @@ export default class NpnCritiqueReplyModal extends Component {
   _restoringDraft = false;
 
   // Leaving with unsaved work (see confirmLeave):
-  //   _savedWork     — the critique as it stood when it was opened, as
-  //                    JSON. Null until the restore has settled.
+  //   _savedWork     — the critique as it stood when it was opened, or as
+  //                    the server last saved its draft, as JSON. Null until
+  //                    the restore has settled.
   //   _voiceBusy     — a take is being recorded or uploaded.
-  //   _askingToLeave — the question is on screen.
+  //   _finishTake    — stops that take, so that it uploads.
+  //   _takeEnded     — called once it is attached or has failed.
+  //   _leaveCheck    — confirmLeave is saving the draft or asking.
+  //   _asking        — a question of ours is on screen.
   //   _leaving       — the work is posted, handed over or given up, so
   //                    nothing may ask any more.
   //   _undoingBack   — the next history event is our own doing.
   //   _historyIndex  — where this page sits in the browser's history.
   _savedWork = null;
   _voiceBusy = false;
-  _askingToLeave = false;
+  _finishTake = null;
+  _takeEnded = null;
+  _leaveCheck = false;
+  _asking = false;
   _leaving = false;
   _undoingBack = false;
   _historyIndex = window.navigation?.currentEntry?.index;
@@ -989,9 +998,10 @@ export default class NpnCritiqueReplyModal extends Component {
     this._stopGuardingModal();
     // The workspace went away by itself (a save finished) with the
     // question still up. There is nothing left to answer.
-    if (this._askingToLeave) {
+    if (this._asking) {
       this.dialog.cancel();
     }
+    this._takeEnded?.();
     this._autosaver?.destroy?.();
     this._autosaver = null;
     // Drop any in-flight docked-resize window listeners.
@@ -3006,8 +3016,27 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   @action
-  setVoiceBusy(busy) {
+  setVoiceBusy(busy, finish) {
     this._voiceBusy = busy;
+    this._finishTake = finish;
+    if (!busy) {
+      this._takeEnded?.();
+    }
+  }
+
+  // Posting in the middle of a take ends the take and waits for its upload.
+  // Resolves false when there is no recording to post after all; the
+  // recorder then says why.
+  async _finishVoiceNote() {
+    if (!this._voiceBusy) {
+      return true;
+    }
+    await new Promise((resolve) => {
+      this._takeEnded = resolve;
+      this._finishTake();
+    });
+    this._takeEnded = null;
+    return this.hasVoiceNote;
   }
 
   @action
@@ -3947,13 +3976,10 @@ export default class NpnCritiqueReplyModal extends Component {
     // (so it round-trips on edit). Such images aren't in visualBlocks,
     // so add them here with empty annotation arrays + a null upload —
     // the schema records the source + notes; the cooked body renders
-    // heading + notes with no image. Index 0 can't be represented this
-    // way when the head is a different image (the schema reserves
-    // additionalImages for index > 0), so a notes-only PRIMARY without
-    // any annotated image is a known structural-restore gap.
+    // heading + notes with no image.
     const representedIndices = new Set(visualBlocks.map((b) => b.index));
     const imageCount = Math.max(this.submissionImages.length, 1);
-    for (let i = 1; i < imageCount; i++) {
+    for (let i = 0; i < imageCount; i++) {
       if (representedIndices.has(i)) {
         continue;
       }
@@ -3962,6 +3988,7 @@ export default class NpnCritiqueReplyModal extends Component {
       }
       additional.push({
         index: i,
+        selectedVersion: i === 0 ? this.selectedVersion : null,
         sourceUrl: this._sourceUrlForImageIndex(i),
         sourceUploadId: this._sourceUploadIdForImageIndex(i),
         sourceLabel: this._sourceLabelForImageIndex(i),
@@ -4267,7 +4294,7 @@ export default class NpnCritiqueReplyModal extends Component {
       window.pswp.close();
       return false;
     }
-    if (this.dialog.show && !this._askingToLeave) {
+    if (this.dialog.show && !this._asking) {
       this.dialog.cancel();
       return false;
     }
@@ -4325,9 +4352,9 @@ export default class NpnCritiqueReplyModal extends Component {
   // link), and another modal taking the workspace's place.
 
   // What the critique holds, without what is merely on screen.
-  _workSnapshot() {
+  _workSnapshot(payload = this._buildDraftPayload()) {
     return JSON.stringify({
-      ...this._buildDraftPayload(),
+      ...payload,
       selected_image_index: undefined,
       active_writing_context: undefined,
       large_image_view: undefined,
@@ -4353,9 +4380,8 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  // Whether closing now throws something away. A new critique keeps its
-  // text and marks in the server draft, so there only a take that isn't
-  // attached yet is at stake. An edit has no draft.
+  // Whether closing now throws something away: a take that isn't attached
+  // yet, or work that is neither in the post nor in the server draft.
   get wouldLoseWork() {
     if (this._leaving) {
       return false;
@@ -4363,54 +4389,89 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._voiceBusy) {
       return true;
     }
+    if (this.draftsEnabled && !this.hasMeaningfulDraftContent) {
+      return false;
+    }
     return (
-      !this.draftsEnabled &&
-      (this.processingExampleUploading ||
-        (this._savedWork !== null && this._workSnapshot() !== this._savedWork))
+      (!this.draftsEnabled && this.processingExampleUploading) ||
+      (this._savedWork !== null && this._workSnapshot() !== this._savedWork)
     );
   }
 
-  // Resolves true when the workspace may close. Asks first if that would
-  // lose work, with Discourse's own words for discarding an edit.
+  // Resolves true when the workspace may close. A new critique saves its
+  // draft first. Asks if closing would still lose work, with Discourse's own
+  // words for discarding an edit.
   async confirmLeave() {
-    if (this._askingToLeave) {
+    if (this._leaveCheck || this._asking) {
       return false;
     }
-    if (this.wouldLoseWork) {
-      this._askingToLeave = true;
-      window.addEventListener("keydown", this._onQuestionKeydown, true);
-      const discard = await this._askToDiscard();
-      window.removeEventListener("keydown", this._onQuestionKeydown, true);
-      this._askingToLeave = false;
-      if (!discard || this._destroyed) {
+    this._leaveCheck = true;
+    try {
+      if (this.wouldLoseWork) {
+        await this._saveDraftBeforeLeaving();
+      } else if (!this._leaving) {
+        // Nothing to lose, but the draft also keeps what was on screen.
+        this._flushDraftBestEffort();
+      }
+      if (this._destroyed) {
         return false;
       }
+      if (this.wouldLoseWork) {
+        const draftFailed = this.draftsEnabled && !this._voiceBusy;
+        const discard = await this._ask({
+          message: i18n("post.cancel_composer.confirm_edit"),
+          confirmButtonLabel: "post.cancel_composer.discard_edit",
+        });
+        if (this._destroyed) {
+          return false;
+        }
+        if (!discard) {
+          if (draftFailed) {
+            this._bringMessageIntoView();
+            this.errorMessage = i18n(
+              "npn_critique_reply.modal.minimize.save_failed"
+            );
+          }
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      this._leaveCheck = false;
     }
-    // Best-effort flush of any pending debounced save so the saved draft
-    // is current when the workspace closes. Fire-and-forget — we don't
-    // block or reopen the close on the result; the draft is the user's
-    // safety net via the footer "Resume" button.
-    if (!this._leaving) {
-      this._flushDraftBestEffort();
-    }
-    return true;
   }
 
+  // Gives up after a while: a connection that hangs must not hold the
+  // workspace open without a word.
+  async _saveDraftBeforeLeaving() {
+    if (!this.draftsEnabled || !this._autosaver) {
+      return;
+    }
+    let timer;
+    await Promise.race([
+      this._autosaver.flush(),
+      new Promise((resolve) => (timer = setTimeout(resolve, LEAVE_SAVE_MS))),
+    ]);
+    clearTimeout(timer);
+  }
+
+  // Asks on top of the workspace, and resolves true for the red button.
   // There is one dialog for the whole site, and another message can take it
-  // over. The question then never gets its answer, so that counts as staying.
-  async _askToDiscard() {
+  // over. The question then never gets its answer, so that counts as a no.
+  async _ask(options) {
+    if (this._asking) {
+      return false;
+    }
     let replaced;
+    this._asking = true;
+    window.addEventListener("keydown", this._onQuestionKeydown, true);
     try {
       return await new Promise((resolve) => {
         this.dialog
-          .deleteConfirm({
-            message: i18n("post.cancel_composer.confirm_edit"),
-            confirmButtonLabel: "post.cancel_composer.discard_edit",
-            class: LEAVE_QUESTION_CLASS,
-          })
+          .deleteConfirm({ ...options, class: QUESTION_CLASS })
           .then(resolve);
         replaced = () => {
-          if (this.dialog.show && this.dialog.class !== LEAVE_QUESTION_CLASS) {
+          if (this.dialog.show && this.dialog.class !== QUESTION_CLASS) {
             resolve(false);
           }
         };
@@ -4418,6 +4479,8 @@ export default class NpnCritiqueReplyModal extends Component {
       });
     } finally {
       removeObserver(this.dialog, "class", replaced);
+      window.removeEventListener("keydown", this._onQuestionKeydown, true);
+      this._asking = false;
     }
   }
 
@@ -4548,7 +4611,12 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.isPosting) {
       return;
     }
-    if (this.wouldLoseWork && !(await this.confirmLeave())) {
+    // The save below keeps everything but a take.
+    if (
+      (this._voiceBusy || !this.draftsEnabled) &&
+      this.wouldLoseWork &&
+      !(await this.confirmLeave())
+    ) {
       return;
     }
     // Preview is ephemeral; resume always returns to edit mode.
@@ -5879,15 +5947,9 @@ export default class NpnCritiqueReplyModal extends Component {
         ),
       });
     }
+    // The chosen version of image 0 stays chosen meanwhile, since the marks
+    // on image 0 belong to it.
     this._selectedImageIndex = index;
-    // Switching to a non-primary image leaves the revision selector
-    // hidden. Switching BACK to the primary restores it. Drop any
-    // explicit revision pick so the chain doesn't surface a stale
-    // revision pointer when the critic returns to image 0 — the
-    // selectedVersionKey getter falls back to default_key.
-    if (index !== 0) {
-      this._selectedVersionKey = null;
-    }
     // Restore the incoming image's snapshot (or empty if first visit).
     this._restoreAnnotationsFromSnapshot(
       this._annotationsByImageIndex.get(index)
@@ -9273,10 +9335,36 @@ export default class NpnCritiqueReplyModal extends Component {
 
   @action
   async retryPostWithoutVisualNotes() {
+    // In an edit, going without them takes them off the posted critique.
+    if (
+      this.editingPost?.npn_visual_notes &&
+      !(await this._ask({
+        message: i18n("npn_critique_reply.modal.remove_visual_notes_confirm"),
+        confirmButtonLabel: "npn_critique_reply.modal.remove_visual_notes_yes",
+      }))
+    ) {
+      return;
+    }
     return this._doPostCritique({ skipVisualNotes: true });
   }
 
   async _doPostCritique({ skipVisualNotes }) {
+    // The button is off only after the next render, and a double click is
+    // faster.
+    if (this.isPosting) {
+      return;
+    }
+    this.isPosting = true;
+    const finishedTake = await this._finishVoiceNote();
+    if (this._destroyed) {
+      return;
+    }
+    this.isPosting = false;
+    if (!finishedTake) {
+      this._bringMessageIntoView();
+      return;
+    }
+
     if (!this.hasUnsavedText) {
       this.validationMessage = i18n(
         "npn_critique_reply.modal.validation_empty"
@@ -9448,6 +9536,8 @@ export default class NpnCritiqueReplyModal extends Component {
         this.visualNotesFailureContext = null;
       }
 
+      this._bringMessageIntoView();
+
       // Route through the central recorder: builds the report,
       // promotes it to _lastFailureReport (so the "Copy diagnostic"
       // button picks it up), pushes onto _errorHistory, and logs to
@@ -9459,6 +9549,21 @@ export default class NpnCritiqueReplyModal extends Component {
         this.statusMessage = null;
       }
     }
+  }
+
+  // Messages, and the ways on from them, sit beside the editor. Preview
+  // covers that, and on a phone it is often scrolled out of view.
+  _bringMessageIntoView() {
+    if (this.previewMode) {
+      this.exitPreview();
+    }
+    setTimeout(() => {
+      document
+        .querySelector(
+          ".npn-critique-reply-modal__inline-message[role=alert], .npn-critique-reply-modal .npn-critique-voice-recorder__error"
+        )
+        ?.scrollIntoView({ block: "nearest" });
+    }, 0);
   }
 
   _extractErrorMessage(error) {
@@ -10040,7 +10145,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
     this._autosaver = new DraftAutosaver({
       topicId,
-      onStatus: (status) => this._onDraftSaveStatus(status),
+      onStatus: (status, _error, payload) =>
+        this._onDraftSaveStatus(status, payload),
       buildPayload: () => this._buildDraftPayload(),
     });
 
@@ -10050,7 +10156,7 @@ export default class NpnCritiqueReplyModal extends Component {
         return;
       }
       if (draft) {
-        this._restoreDraft(draft);
+        this._restoreSavedWork(() => this._restoreDraft(draft));
         this.draftHasSaved = true;
       }
     } catch (e) {
@@ -10061,12 +10167,19 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  _onDraftSaveStatus(status) {
+  _onDraftSaveStatus(status, payload) {
     if (this._destroyed) {
       return;
     }
     this.draftStatus = status;
     if (status === DRAFT_STATUS.SAVED) {
+      this._savedWork = this._workSnapshot(payload);
+      if (
+        this.errorMessage ===
+        i18n("npn_critique_reply.modal.minimize.save_failed")
+      ) {
+        this.errorMessage = null;
+      }
       const firstSave = !this.draftHasSaved;
       this.draftHasSaved = true;
       // Tell sibling entry-points (footer Start button + OP invitation
@@ -10324,7 +10437,11 @@ export default class NpnCritiqueReplyModal extends Component {
     }
 
     if (payload) {
-      const versionKey = payload?.source?.image_version_key ?? null;
+      // Versions belong to image 0, which need not be the head image.
+      const versionSource =
+        payload.sources?.find?.((entry) => entry?.image_index === 0)?.source ??
+        payload.source;
+      const versionKey = versionSource?.image_version_key ?? null;
       if (versionKey && this.versions.some((v) => v.key === versionKey)) {
         this._selectedVersionKey = versionKey;
       }

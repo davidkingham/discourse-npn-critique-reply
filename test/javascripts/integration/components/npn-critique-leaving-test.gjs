@@ -326,4 +326,51 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     assert.dom(QUESTION).doesNotExist("the draft keeps the text");
     assert.dom(WORKSPACE).doesNotExist();
   });
+
+  test("a new critique asks when its draft can't be saved", async function (assert) {
+    let online = false;
+    const saved = [];
+    pretender.get("/npn-critique-reply/topics/1/draft.json", () =>
+      response({ draft: null })
+    );
+    pretender.put("/npn-critique-reply/topics/1/draft.json", (request) => {
+      if (!online) {
+        return loseConnection(request);
+      }
+      saved.push(JSON.parse(request.requestBody).draft.critique_text);
+      return response({ success: true });
+    });
+
+    await this.open();
+    await click(`${WORKSPACE} .modal-close`);
+    assert.dom(WORKSPACE).doesNotExist("an empty one just closes");
+
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    for (const [way, leave] of Object.entries({
+      "the X": () => click(`${WORKSPACE} .modal-close`),
+      Cancel: () => click(`${WORKSPACE}__cancel`),
+      "a route change": () => this.changeRoute(),
+    })) {
+      await leave();
+      assert.dom(QUESTION).exists(`${way} asks`);
+      await click(STAY);
+      assert.dom(TEXT).hasValue("The reeds glow.", `${way}: staying keeps it`);
+      assert.dom(`${WORKSPACE}__inline-message.--error`).exists("and says why");
+    }
+
+    online = true;
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(`${WORKSPACE} .modal-close`);
+    assert.dom(QUESTION).doesNotExist("back online, the draft keeps it");
+    assert.dom(WORKSPACE).doesNotExist();
+    assert.strictEqual(saved.at(-1), "The reeds glow softly.");
+
+    online = false;
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    await click(`${WORKSPACE} .modal-close`);
+    await click(DISCARD);
+    assert.dom(WORKSPACE).doesNotExist("discarding closes it");
+  });
 });

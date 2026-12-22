@@ -531,6 +531,10 @@ en:
         # the export/upload pipeline fails.
         post_without_visual_notes: "Post without visual notes"
         continue_without_visual_notes: "Continue without visual notes"
+        # Asked before that link takes the visual notes off a critique that
+        # is already posted.
+        remove_visual_notes_confirm: "This removes the visual notes already in your critique. Update it without them?"
+        remove_visual_notes_yes: "Remove visual notes"
         # Self-service diagnostic copy. The error banner shows a small
         # "Copy diagnostic" button on every failure that snapshots
         # pipeline state, browser info, server response, etc. into a

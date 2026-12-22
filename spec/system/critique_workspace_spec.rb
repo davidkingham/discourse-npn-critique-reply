@@ -45,4 +45,19 @@ describe "NPN critique reply | the critique workspace opens" do
     find("#post_1 .post-controls .reply").click
     expect(page).to have_css("#reply-control.open .d-editor-input")
   end
+
+  context "with a tall photo on a phone", mobile: true do
+    fab!(:upload) { Fabricate(:image_upload, user: photographer, width: 600, height: 900) }
+
+    before { topic.upsert_custom_fields("npn_original_primary_image_upload_id" => upload.id) }
+
+    it "keeps the photo's shape" do
+      visit topic.url
+      find(".npn-critique-reply-invitation-panel__start").click
+      photo = find(".npn-critique-image-reference__img")
+      try_until_success { expect(photo.evaluate_script("this.naturalHeight")).to eq(900) }
+      width, height = photo.evaluate_script("[this.clientWidth, this.clientHeight]")
+      expect(width.to_f / height).to be_within(0.02).of(600.0 / 900)
+    end
+  end
 end

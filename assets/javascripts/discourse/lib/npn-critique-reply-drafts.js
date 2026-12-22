@@ -71,8 +71,10 @@ export async function deleteDraft(topicId) {
 // meaningful state change; we coalesce rapid successive calls into a
 // single PUT after `DRAFT_AUTOSAVE_DEBOUNCE_MS` of silence.
 //
-// `onStatus(status, error?)` is invoked with the DRAFT_STATUS strings
-// above. The modal renders the small status indicator from those.
+// `onStatus(status, error?, payload?)` is invoked with the DRAFT_STATUS
+// strings above. The modal renders the small status indicator from those.
+// SAVED carries the payload that was saved, since the critic may have gone
+// on writing in the meantime.
 export class DraftAutosaver {
   constructor({
     topicId,
@@ -140,7 +142,7 @@ export class DraftAutosaver {
       const result = await saveDraft(this.topicId, payload);
       this._inflight = null;
       if (!this._destroyed) {
-        this.onStatus(DRAFT_STATUS.SAVED);
+        this.onStatus(DRAFT_STATUS.SAVED, null, payload);
       }
       return result;
     } catch (error) {
