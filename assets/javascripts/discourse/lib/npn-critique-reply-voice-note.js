@@ -505,7 +505,7 @@ function annotationHitTest(annotation) {
 
 // The token(s) a mark is referenced by in the critique text — the same
 // labels the badge decorator turns into pills.
-function annotationLabels(annotation) {
+export function annotationLabels(annotation) {
   if (annotation.kind === "pin") {
     return Number.isInteger(annotation.number)
       ? [String(annotation.number)]

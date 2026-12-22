@@ -706,7 +706,7 @@ export default class NpnCritiqueReplyModal extends Component {
   // closing and resuming on another device.
   @tracked voiceNote = null;
   // Live pointer capture for the take in progress (null between takes).
-  _voicePointerCapture = null;
+  @tracked _voicePointerCapture = null;
   @tracked processingExampleUploading = false;
   @tracked processingExampleError = null;
 
@@ -2019,7 +2019,7 @@ export default class NpnCritiqueReplyModal extends Component {
     event.preventDefault();
   }
 
-  // Heading above the request pills: "{Photographer}'s request" using the
+  // Heading above the request values: "{Photographer}'s request" using the
   // OP's full name when known, else the generic "Photographer's request".
   get requestHeading() {
     const name = this.photographerName;
@@ -2631,7 +2631,7 @@ export default class NpnCritiqueReplyModal extends Component {
   //
   // When the photographer asked for Artistic / Expressive feedback on an
   // image, the workspace actively steers the critic toward it: a directive
-  // under the request pills, a mood-first editor placeholder, the
+  // under the request values, a mood-first editor placeholder, the
   // photographer's stated intent pinned beside the ask, mood-anchored Crop /
   // Attention note placeholders, and a reminder on the preview step.
   // Composition and processing stay in scope — the guidance asks that
@@ -11155,6 +11155,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 @pins={{this.notes}}
                 @crop={{this.crop}}
                 @visualMode={{this.visualMode}}
+                @pointerRecording={{this._voicePointerCapture}}
                 @areaShapeMode={{this.areaShapeMode}}
                 @eyePathInteractionMode={{this.eyePathInteractionMode}}
                 @selectedNumber={{this.selectedPinNumber}}
@@ -12637,7 +12638,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 aria-labelledby="npn-critique-reply-request-heading"
               >
                 {{! Photographer (OP) avatar — sits to the left, spanning
-                    the heading + request pills via CSS grid. Native
+                    the heading + request values via CSS grid. Native
                     Discourse avatar: `data-user-card` opens the user card
                     on click, and the link falls back to their profile. }}
                 {{#if this.photographer}}
@@ -12658,7 +12659,7 @@ export default class NpnCritiqueReplyModal extends Component {
                   {{this.requestHeading}}
                 </h3>
 
-                {{! One row under the heading: request pills aligned left,
+                {{! One row under the heading: request values aligned left,
                     the "View Photographer's Notes" action aligned right
                     (request + notes are both "what the photographer told
                     you"). Stays on one line at desktop widths; on narrow
@@ -12831,12 +12832,12 @@ export default class NpnCritiqueReplyModal extends Component {
               {{! Writing-context switcher + editor controls on one row,
                   directly above the editor: the Your Overall Critique / Your
                   Visual Notes tabs on the left, the formatting + insert-link
-                  icons on the right. This row replaces the old "Your
-                  Critique" heading, which was redundant once the tab labels
-                  became explicit. The Image/Visual Notes tab stays hidden on
-                  single-image critiques until there's something to put
-                  there. The editor's accessible name is carried by a
-                  visually-hidden <label> below (see writingPanelHeading). }}
+                  icons on the right. The Image/Visual Notes tab stays hidden
+                  until there's something to put there. Until then there is
+                  nothing to switch between, so the Overall label is a plain
+                  heading instead of a tab that does nothing. The editor's
+                  accessible name is carried by a visually-hidden <label>
+                  below (see writingPanelHeading). }}
               {{#if this.voiceNoteAvailable}}
                 <NpnCritiqueVoiceRecorder
                   class="npn-critique-reply-modal__voice-note"
@@ -12851,39 +12852,39 @@ export default class NpnCritiqueReplyModal extends Component {
               {{/if}}
 
               <div class="npn-critique-reply-modal__editor-header">
-                <div
-                  class="npn-critique-reply-modal__context-switcher"
-                  role="tablist"
-                  aria-label={{i18n
-                    "npn_critique_reply.modal.writing_context.switcher_label"
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    id="npn-critique-reply-context-overall"
-                    aria-controls="npn-critique-reply-textarea"
-                    aria-selected={{if
-                      (eq this.activeWritingContext "overall")
-                      "true"
-                      "false"
+                {{#if this.imageNotesTabAvailable}}
+                  <div
+                    class="npn-critique-reply-modal__context-switcher"
+                    role="tablist"
+                    aria-label={{i18n
+                      "npn_critique_reply.modal.writing_context.switcher_label"
                     }}
-                    class="npn-critique-reply-modal__context-tab
-                      {{if
-                        (eq this.activeWritingContext 'overall')
-                        'is-active'
-                      }}"
-                    disabled={{this.isPosting}}
-                    {{on "click" (fn this.setWritingContext "overall")}}
-                  >{{this.overallTabLabel}}{{#if this.hasOverallContent}}
-                      <span
-                        class="npn-critique-reply-modal__context-tab-dot"
-                        aria-label={{i18n
-                          "npn_critique_reply.modal.writing_context.overall_has_content"
-                        }}
-                      ></span>
-                    {{/if}}</button>
-                  {{#if this.imageNotesTabAvailable}}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      id="npn-critique-reply-context-overall"
+                      aria-controls="npn-critique-reply-textarea"
+                      aria-selected={{if
+                        (eq this.activeWritingContext "overall")
+                        "true"
+                        "false"
+                      }}
+                      class="npn-critique-reply-modal__context-tab
+                        {{if
+                          (eq this.activeWritingContext 'overall')
+                          'is-active'
+                        }}"
+                      disabled={{this.isPosting}}
+                      {{on "click" (fn this.setWritingContext "overall")}}
+                    >{{this.overallTabLabel}}{{#if this.hasOverallContent}}
+                        <span
+                          class="npn-critique-reply-modal__context-tab-dot"
+                          aria-label={{i18n
+                            "npn_critique_reply.modal.writing_context.overall_has_content"
+                          }}
+                        ></span>
+                      {{/if}}</button>
                     <button
                       type="button"
                       role="tab"
@@ -12908,8 +12909,12 @@ export default class NpnCritiqueReplyModal extends Component {
                           aria-label={{this.imageNotesCountLabel}}
                         >{{this.activeImageMarkCount}}</span>
                       {{/if}}</button>
-                  {{/if}}
-                </div>
+                  </div>
+                {{else}}
+                  <h3
+                    class="npn-critique-reply-modal__writing-heading"
+                  >{{this.overallTabLabel}}</h3>
+                {{/if}}
 
                 {{#unless this.linkFormOpen}}
                   <div

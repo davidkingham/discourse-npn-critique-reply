@@ -83,6 +83,19 @@ export default class NpnCritiqueImageReference extends Component {
     return this._naturalWidth > 0 && this._naturalHeight > 0;
   }
 
+  // With no tool chosen, pressing the photograph opens it larger, as it
+  // does everywhere else on the site. A chosen tool owns every press, and
+  // so does a voice note being recorded: presses are part of that take.
+  get canEnlarge() {
+    return this.canZoom && !this.args.visualMode && !this.args.pointerRecording;
+  }
+
+  get enlargeLabel() {
+    return i18n("npn_critique_reply.modal.image_enlarge", {
+      image: this.altText,
+    });
+  }
+
   get pins() {
     return Array.isArray(this.args.pins) ? this.args.pins : [];
   }
@@ -173,6 +186,28 @@ export default class NpnCritiqueImageReference extends Component {
   @action
   reportZoomTeardown() {
     this.args.onZoomStateChange?.(false, null);
+  }
+
+  // Bound to the photograph and to the canvas that covers it once Konva
+  // has loaded. It has to be the native `click`: browsers don't send one
+  // after a scroll or a pinch. Pressing an existing mark selects it and
+  // its tool before `click` arrives, so `canEnlarge` is already false.
+  @action
+  enlarge() {
+    if (this.canEnlarge) {
+      // Focus returns here when the large view closes. The canvas can't
+      // hold focus, so without this it would land on the whole workspace.
+      this._imageElement?.focus({ preventScroll: true });
+      this.openDetailLightbox();
+    }
+  }
+
+  @action
+  enlargeOnKey(event) {
+    if (this.canEnlarge && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      this.openDetailLightbox();
+    }
   }
 
   @action
@@ -725,7 +760,8 @@ export default class NpnCritiqueImageReference extends Component {
           {{if (eq @visualMode 'strong_area') 'is-strong-area-mode'}}
           {{if (eq @visualMode 'direction_arrow') 'is-direction-arrow-mode'}}
           {{if (eq @visualMode 'relationship_arrow') 'is-relationship-arrow-mode'}}
-          {{if this._konvaStage 'is-konva-active'}}"
+          {{if this._konvaStage 'is-konva-active'}}
+          {{if this.canEnlarge 'is-enlargeable'}}"
         data-markup-slot="image"
         {{didUpdate
           this.watchArgsForKonvaNeed
@@ -750,8 +786,13 @@ export default class NpnCritiqueImageReference extends Component {
             alt={{this.altText}}
             loading="lazy"
             decoding="async"
+            role={{if this.canEnlarge "button"}}
+            tabindex={{if this.canEnlarge "0"}}
+            aria-label={{if this.canEnlarge this.enlargeLabel}}
             {{didInsert this.registerImage}}
             {{on "load" this.handleImageLoad}}
+            {{on "click" this.enlarge}}
+            {{on "keydown" this.enlargeOnKey}}
           />
 
           {{! Hidden anchor PhotoSwipe reads (href = full-res source,
@@ -782,6 +823,7 @@ export default class NpnCritiqueImageReference extends Component {
             <div
               class="npn-critique-image-reference__konva-container"
               data-markup-slot="overlay"
+              {{on "click" this.enlarge}}
               {{didInsert this.mountKonva}}
               {{didUpdate
                 this.syncKonva

@@ -139,6 +139,10 @@ en:
         start: "Start a Critique"
         reply: "Quote in a reply"
 
+      # Hover text on a colored marker (1, A1, Crop) in a posted critique.
+      annotation_badge:
+        open: "See %{label} on the marked-up image"
+
       # In-post player for a critique's voice note: the image the critic
       # was looking at, with their pointer replayed in sync with the audio.
       voice_walkthrough:
@@ -299,6 +303,8 @@ en:
         # "View full size" control next to the Optional Visual Notes
         # heading — opens the full-resolution image in the lightbox.
         image_zoom: "View Full Size"
+        # Spoken name of the photograph itself, which opens the same view.
+        image_enlarge: "View full size: %{image}"
         image_zoom_title: "Open the full-resolution view — zoom and pan to check sharpness and detail"
         image_alt_with_title: "Image being critiqued: %{title}"
         image_alt_versioned: "%{label} image being critiqued"
