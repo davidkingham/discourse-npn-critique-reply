@@ -59,8 +59,6 @@ export default class NpnCritiqueReplyInvitationPanel extends Component {
           showBelowOp: this.siteSettings.npn_critique_reply_show_below_op,
           enabledCategoryIds:
             this.siteSettings.npn_critique_reply_enabled_category_ids,
-          allowedGroupIds:
-            this.siteSettings.npn_critique_reply_allowed_group_ids,
         },
       });
     }

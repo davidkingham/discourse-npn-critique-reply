@@ -14,7 +14,6 @@ plugins:
     type: group_list
     list_type: compact
     allow_any: false
-    client: true
 
   npn_critique_reply_debug_enabled:
     default: false
@@ -106,7 +105,6 @@ plugins:
     type: group_list
     list_type: compact
     allow_any: false
-    client: true
 
   # Gates the entire Processing Example workflow (download reference
   # image + upload one processed example into the critique reply).

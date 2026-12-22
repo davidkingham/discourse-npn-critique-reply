@@ -125,20 +125,6 @@ import {
   transformAnnotationPercentages,
 } from "../../lib/npn-critique-reply-image-transform";
 
-// Pipe-separated id lists from Discourse `group_list` settings. Mirrors
-// the helper in the start-button component; kept inline so the two
-// gating layers stay independent.
-function parseIdList(value) {
-  if (!value) {
-    return [];
-  }
-  return value
-    .toString()
-    .split("|")
-    .map((s) => parseInt(s, 10))
-    .filter((n) => Number.isInteger(n) && n > 0);
-}
-
 // localStorage key for the "More ideas" expanded state. The legacy
 // `prompts-hidden` / `prompts-expanded` keys are gone — the section
 // no longer collapses entirely (it's quiet enough to leave open),
@@ -6550,18 +6536,7 @@ export default class NpnCritiqueReplyModal extends Component {
     if (!this.hasImage) {
       return false;
     }
-    if (this.currentUser?.staff) {
-      return true;
-    }
-    const allowedGroupIds = parseIdList(
-      this.siteSettings.npn_critique_reply_visual_notes_allowed_group_ids
-    );
-    if (allowedGroupIds.length === 0) {
-      // Empty list → staff-only (we returned true for staff above).
-      return false;
-    }
-    const userGroupIds = (this.currentUser?.groups ?? []).map((g) => g.id);
-    return allowedGroupIds.some((id) => userGroupIds.includes(id));
+    return !!this.currentUser?.npn_critique_reply_can_use_visual_notes;
   }
 
   // Convenience getters so existing toolbar branches still read well.

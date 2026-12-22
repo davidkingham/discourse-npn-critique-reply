@@ -154,6 +154,26 @@ after_initialize do
     include_condition: -> { SiteSetting.npn_critique_reply_enabled },
   ) { DiscourseNpnCritiqueReply::TopicMetadataReader.read(object.topic) }
 
+  # What the group settings allow the current user. The browser can't work it
+  # out: Discourse is taking the groups off its current user.
+  add_to_serializer(
+    :current_user,
+    :npn_critique_reply_can_critique,
+    include_condition: -> { SiteSetting.npn_critique_reply_enabled },
+  ) do
+    group_ids = SiteSetting.npn_critique_reply_allowed_group_ids_map
+    group_ids.empty? || object.staff? || object.in_any_groups?(group_ids)
+  end
+
+  add_to_serializer(
+    :current_user,
+    :npn_critique_reply_can_use_visual_notes,
+    include_condition: -> { SiteSetting.npn_critique_reply_enabled },
+  ) do
+    object.staff? ||
+      object.in_any_groups?(SiteSetting.npn_critique_reply_visual_notes_allowed_group_ids_map)
+  end
+
   # Per-user "is there a saved critique draft for this topic?" flag.
   # The Start a Critique footer button and the OP invitation panel
   # both flip their label to "Resume Critique Draft" when this is

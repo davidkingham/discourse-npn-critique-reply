@@ -46,6 +46,24 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css("#reply-control.open .d-editor-input")
   end
 
+  # Discourse warns about code that it will break, and stops a test at it.
+  it "gives the visual tools to the chosen groups" do
+    group = Fabricate(:group)
+    SiteSetting.npn_critique_reply_visual_notes_enabled = true
+    SiteSetting.npn_critique_reply_allowed_group_ids = group.id.to_s
+    SiteSetting.npn_critique_reply_visual_notes_allowed_group_ids = group.id.to_s
+    topic.upsert_custom_fields("npn_original_primary_image_upload_id" => upload.id)
+
+    visit topic.url
+    expect(page).to have_css("#post_1")
+    expect(page).to have_no_css(".npn-critique-reply-invitation-panel__start")
+
+    group.add(critic)
+    visit topic.url
+    find(".npn-critique-reply-invitation-panel__start").click
+    expect(page).to have_css(".npn-critique-reply-modal__visual-notes-toolbar")
+  end
+
   context "with a tall photo on a phone", mobile: true do
     fab!(:upload) { Fabricate(:image_upload, user: photographer, width: 600, height: 900) }
 

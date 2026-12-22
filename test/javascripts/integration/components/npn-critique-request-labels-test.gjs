@@ -84,8 +84,9 @@ module(
     });
 
     test("the lone writing tab is a heading until there are two", async function (assert) {
-      // Staff always have the visual tools.
-      getOwner(this).lookup("service:current-user").admin = true;
+      getOwner(this).lookup(
+        "service:current-user"
+      ).npn_critique_reply_can_use_visual_notes = true;
 
       await render(<template><ModalContainer /></template>);
       getOwner(this)

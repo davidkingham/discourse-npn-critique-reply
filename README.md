@@ -158,7 +158,8 @@ plugin outlets. A topic is critique-eligible when ALL of these hold
      `discourse-npn-submissions` wrote its `npn_*` fields to it). This is the
      zero-config path: the workspace lights up on every submission topic.
 4. **Group gate** — the user is in `npn_critique_reply_allowed_group_ids` (staff
-   bypass).
+   bypass). The server decides this and the visual-notes groups, and tells the
+   browser through the `current_user` serializer.
 
 ## Configuration
 
@@ -180,7 +181,7 @@ All settings live under **Admin → Settings → Plugins** (filter: `npn_critiqu
 | `npn_critique_reply_composer_workspace_button` | `true` | "Use critique tools" in the regular reply composer: moves the reply into the workspace. |
 | `npn_critique_reply_composer_image_panel` | `true` | "Show image" in the regular reply composer: collapsible, resizable image panel (desktop and tablet). |
 | `npn_critique_reply_visual_notes_enabled` | `false` | Enable the visual-annotation canvas. |
-| `npn_critique_reply_visual_notes_allowed_group_ids` | "" | Groups allowed to use visual notes (empty → all eligible critics). |
+| `npn_critique_reply_visual_notes_allowed_group_ids` | "" | Groups allowed to use visual notes (empty → staff only). |
 | `npn_critique_reply_processing_examples_enabled` | `true` | Global gate for the processing-example workflow (per-topic override via the `npn_processing_examples_allowed` custom field written by the submissions form). |
 | `npn_critique_reply_server_drafts_enabled` | `true` | Autosave in-progress critiques server-side. |
 | `npn_critique_reply_draft_ttl_days` | `30` | How long server drafts are retained. |

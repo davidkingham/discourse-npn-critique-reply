@@ -258,7 +258,9 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
 
   test("a tap on the photograph closes the Rotate and Flip menus", async function (assert) {
     // The drawing tools are for staff and chosen groups.
-    getOwner(this).lookup("service:current-user").moderator = true;
+    getOwner(this).lookup(
+      "service:current-user"
+    ).npn_critique_reply_can_use_visual_notes = true;
     await this.edit();
 
     for (const name of ["rotate", "flip"]) {
