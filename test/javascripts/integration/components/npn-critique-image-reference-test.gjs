@@ -114,6 +114,31 @@ module(
       }
     });
 
+    test("a double tap on the X closes only the large view", async function (assert) {
+      await renderReference();
+      await click(IMAGE);
+      await waitFor(`${LARGE_VIEW}--open`, { rootElement: document });
+
+      // What lies under the X once the view has started to close.
+      const under = document.createElement("button");
+      let reached = 0;
+      under.addEventListener("click", () => reached++);
+      find(".npn-critique-image-reference").append(under);
+      const press = (target, detail) =>
+        target.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true, detail })
+        );
+
+      press(document.querySelector(`${LARGE_VIEW}__button--close`), 1);
+      press(under, 2);
+      assert.strictEqual(reached, 0, "the second tap stops at the view");
+
+      await closed();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      press(under, 1);
+      assert.strictEqual(reached, 1, "a later press goes through");
+    });
+
     test("presses stay with a voice note while it records", async function (assert) {
       await renderReference();
 

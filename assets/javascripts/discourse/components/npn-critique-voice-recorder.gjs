@@ -38,18 +38,20 @@ const PHASE_UPLOADING = "uploading";
 //                ended; whatever it returns is merged into the note
 //                handed to @onChange (the workspace uses this to attach
 //                the pointer timeline it captured alongside the audio)
+//   @onBusyChange  (busy) => void — true while a take is being recorded
+//                or uploaded, i.e. while closing would lose it
 //   @capturesPointer   show the "your pointer is recorded too" hint
 //   @disabled    true while the parent is posting
 export default class NpnCritiqueVoiceRecorder extends Component {
   @service siteSettings;
   @service currentUser;
 
-  @tracked phase = PHASE_IDLE;
   @tracked elapsedSeconds = 0;
   @tracked errorMessage = null;
   // Playable URL resolved from a short URL when the note was restored
   // from a posted reply (which only carries `upload://…`).
   @tracked _resolvedUrl = null;
+  @tracked _phase = PHASE_IDLE;
   _resolvedFor = null;
 
   _stream = null;
@@ -66,6 +68,16 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     this._destroyed = true;
     this._discardOnStop = true;
     this._teardownCapture();
+    this.args.onBusyChange?.(false);
+  }
+
+  get phase() {
+    return this._phase;
+  }
+
+  set phase(phase) {
+    this._phase = phase;
+    this.args.onBusyChange?.(this.isRecording || this.isUploading);
   }
 
   get maxSeconds() {
