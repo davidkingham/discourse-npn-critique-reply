@@ -34,6 +34,8 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 - **Processing example** (optional): download the reference image, process it
   externally, and re-upload one example (post custom field
   `npn_processing_example`). Gated globally and per-topic.
+  Pressing the example in the workspace opens it larger, whatever tool is
+  chosen: the tools only draw on the photograph.
 - **Server-side drafts**: in-progress critiques autosave to the `PluginStore`
   and can be minimized to a persistent dock and resumed across devices.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for

@@ -1267,6 +1267,7 @@
   // toggling between views. Kept in lockstep with __img above —
   // any change there should mirror here.
   &__processing-example-large {
+    position: relative;
     margin: 0;
     display: flex;
     align-items: center;
@@ -1285,6 +1286,16 @@
     height: auto;
     object-fit: contain;
     display: block;
+
+    &.is-enlargeable {
+      cursor: zoom-in;
+    }
+
+    // Inside the image: the frame clips anything beyond its edge.
+    &:focus-visible {
+      outline: 2px solid var(--tertiary);
+      outline-offset: -2px;
+    }
   }
 
   // -- Visual-tools mobile disclosure -----------------------------------
@@ -2864,6 +2875,31 @@
 // Image reference component (image + reserved markup-tool overlay slot)
 // =====================================================================
 
+// Hidden anchor that PhotoSwipe reads (href = full-res source). Kept
+// in the DOM and clickable-by-script, but never visible or focusable
+// — the visible affordances are the image beside it and
+// `__zoom-button`, which trigger it. Uses the bulletproof
+// visually-hidden pattern with `!important` on the out-of-flow
+// properties so core `.lightbox` / `a` defaults can't pull it back into
+// the flow and add empty space below the image.
+.npn-critique-full-size-link {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+
+  .meta {
+    display: none;
+  }
+}
+
 .npn-critique-image-reference {
   margin: 0;
   width: 100%;
@@ -2900,30 +2936,6 @@
   // the Optional Visual Notes heading (see
   // `.npn-critique-reply-modal__zoom-button`). This component just reports
   // its availability + trigger up via @onZoomStateChange.
-
-  // Hidden anchor that PhotoSwipe reads (href = full-res source). Kept
-  // in the DOM and clickable-by-script, but never visible or focusable
-  // — the visible affordance is `__zoom-button`, which triggers it.
-  // Uses the bulletproof visually-hidden pattern with `!important` on
-  // the out-of-flow properties so core `.lightbox` / `a` defaults can't
-  // pull it back into the flow and add empty space below the image.
-  &__lightbox-anchor {
-    position: absolute !important;
-    width: 1px !important;
-    height: 1px !important;
-    margin: -1px !important;
-    padding: 0 !important;
-    border: 0 !important;
-    overflow: hidden !important;
-    clip: rect(0, 0, 0, 0);
-    clip-path: inset(50%);
-    opacity: 0;
-    pointer-events: none;
-
-    .meta {
-      display: none;
-    }
-  }
 
   // In-flow IMG sized purely by max-width / max-height caps. With
   // both width and height set to `auto`, the IMG element renders

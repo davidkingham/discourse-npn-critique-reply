@@ -31,6 +31,7 @@ import Draft from "discourse/models/draft";
 import { and, eq, or } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
 import NpnCritiqueImageReference from "../npn-critique-image-reference";
+import NpnCritiqueProcessingExampleImage from "../npn-critique-processing-example-image";
 import NpnProjectWall from "../npn-project-wall";
 import NpnCritiqueVoiceRecorder from "../npn-critique-voice-recorder";
 import {
@@ -11137,15 +11138,11 @@ export default class NpnCritiqueReplyModal extends Component {
               {{#if this.viewingProcessingExample}}
                 {{! The alt text on the <img> already carries the
                     accessible name; no separate figcaption needed. }}
-                <div
-                  class="npn-critique-reply-modal__processing-example-large"
-                >
-                  <img
-                    class="npn-critique-reply-modal__processing-example-large-img"
-                    src={{this.processingExample.url}}
-                    alt={{this.largeImageAlt}}
-                  />
-                </div>
+                <NpnCritiqueProcessingExampleImage
+                  @imageUrl={{this.processingExample.url}}
+                  @alt={{this.largeImageAlt}}
+                  @pointerRecording={{this._voicePointerCapture}}
+                />
               {{else}}
               <NpnCritiqueImageReference
                 @imageUrl={{this.effectiveImageUrl}}
