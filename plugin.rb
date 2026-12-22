@@ -209,6 +209,12 @@ after_initialize do
     end,
   ) { DiscourseNpnCritiqueReply::UnansweredCritics.for(topic: object.topic, user: scope.user) }
 
+  # The critique data below respects the visibility of its post, as Discourse
+  # does. Guests get none of it: they have nothing to edit.
+  add_to_class(:post_serializer, :npn_critique_visible?) do
+    scope&.user.present? && !object.user_deleted && scope.can_see_post?(object)
+  end
+
   # Surface the stored visual-notes payload on the Post JSON so the
   # client can reopen a critique reply for editing, with the words as the
   # post has them now (see PostedText). Restricted to
@@ -223,8 +229,7 @@ after_initialize do
     :post,
     :npn_visual_notes,
     include_condition: -> do
-      SiteSetting.npn_critique_reply_enabled && scope&.user.present? &&
-        object.custom_fields["npn_visual_notes"].present?
+      object.custom_fields["npn_visual_notes"].present? && npn_critique_visible?
     end,
   ) { DiscourseNpnCritiqueReply::PostedText.apply(object) }
 
@@ -234,11 +239,10 @@ after_initialize do
     :post,
     :npn_critique_text_digest,
     include_condition: -> do
-      SiteSetting.npn_critique_reply_enabled && scope&.user.present? &&
-        (
-          object.custom_fields["npn_visual_notes"].present? ||
-            object.custom_fields["npn_processing_example"].present?
-        )
+      (
+        object.custom_fields["npn_visual_notes"].present? ||
+          object.custom_fields["npn_processing_example"].present?
+      ) && npn_critique_visible?
     end,
   ) { DiscourseNpnCritiqueReply::PostedText.digest(object.raw) }
 
@@ -250,8 +254,7 @@ after_initialize do
     :post,
     :npn_processing_example,
     include_condition: -> do
-      SiteSetting.npn_critique_reply_enabled && scope&.user.present? &&
-        object.custom_fields["npn_processing_example"].present?
+      object.custom_fields["npn_processing_example"].present? && npn_critique_visible?
     end,
   ) { object.custom_fields["npn_processing_example"] }
 
@@ -262,8 +265,7 @@ after_initialize do
     :post,
     :npn_voice_note,
     include_condition: -> do
-      SiteSetting.npn_critique_reply_enabled && scope&.user.present? &&
-        object.custom_fields["npn_voice_note"].present?
+      object.custom_fields["npn_voice_note"].present? && npn_critique_visible?
     end,
   ) { object.custom_fields["npn_voice_note"] }
 
