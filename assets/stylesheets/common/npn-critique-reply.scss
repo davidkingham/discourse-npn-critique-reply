@@ -2614,6 +2614,10 @@
     &:empty {
       min-height: 1em;
     }
+    &--loading {
+      // Usually over before anyone needs to read it.
+      animation: npn-draft-loading 0s 0.6s both;
+    }
     &--saving {
       color: var(--primary-medium);
     }
@@ -2645,6 +2649,16 @@
     }
     &--image-outdated {
       background: var(--highlight-low);
+    }
+    &--load-failed {
+      background: var(--danger-low);
+      font-size: var(--font-0);
+      p {
+        margin: 0 0 0.5em;
+      }
+      ~ .npn-critique-reply-modal__layout {
+        opacity: 0.5;
+      }
     }
   }
 
@@ -4717,6 +4731,12 @@ html.modal-open .fk-d-menu[data-identifier="usercard"] {
     margin: 0.4rem 0 0;
     font-size: var(--font-down-1);
     color: var(--danger);
+  }
+}
+
+@keyframes npn-draft-loading {
+  from {
+    visibility: hidden;
   }
 }
 

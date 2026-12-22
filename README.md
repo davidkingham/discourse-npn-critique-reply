@@ -37,7 +37,10 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   Pressing the example in the workspace, or the empty space beside it, opens
   it larger, whatever tool is chosen: the tools only draw on the photograph.
 - **Server-side drafts**: in-progress critiques autosave to the `PluginStore`
-  and can be minimized to a persistent dock and resumed across devices.
+  and can be minimized to a persistent dock and resumed across devices. The
+  workspace takes no input until the saved draft has loaded. If it can't be
+  loaded, the critic tries again or starts fresh, and only then is anything
+  saved over it.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
   editing (`PostRevisor` under the hood).
 - **Leaving with unsaved work**: an edit has no draft, so every way out of a

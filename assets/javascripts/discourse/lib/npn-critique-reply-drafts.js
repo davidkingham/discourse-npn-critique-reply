@@ -9,6 +9,7 @@
 //
 // Status states:
 //   • idle    — no recent save activity
+//   • loading — the saved draft is on its way
 //   • saving  — debounced save in flight
 //   • saved   — last save succeeded
 //   • error   — last save failed (transient; UI doesn't block writing)
@@ -24,6 +25,7 @@ export const DRAFT_AUTOSAVE_DEBOUNCE_MS = 1500;
 
 export const DRAFT_STATUS = Object.freeze({
   IDLE: "idle",
+  LOADING: "loading",
   SAVING: "saving",
   SAVED: "saved",
   ERROR: "error",
@@ -37,7 +39,10 @@ function draftEndpoint(topicId) {
 // success, `null` when there is no draft (or it expired server-side),
 // and re-throws on transport errors so callers can surface them.
 export async function loadDraft(topicId) {
-  const response = await ajax(draftEndpoint(topicId), { type: "GET" });
+  const response = await ajax(draftEndpoint(topicId), {
+    type: "GET",
+    ignoreUnsent: false,
+  });
   return response?.draft ?? null;
 }
 

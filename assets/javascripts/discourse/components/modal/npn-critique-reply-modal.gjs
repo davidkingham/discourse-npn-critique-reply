@@ -175,6 +175,8 @@ const WRITING_CONTEXT_IMAGE = "image";
 const QUESTION_CLASS = "npn-critique-leave-question";
 // How long closing waits for the draft to save before it asks.
 const LEAVE_SAVE_MS = 5000;
+// How long opening waits for the saved draft before it offers a way on.
+const DRAFT_LOAD_MS = 5000;
 
 const PROJECT_VIEW_WALL = "wall";
 const PROJECT_VIEW_FOCUS = "focus";
@@ -950,6 +952,13 @@ export default class NpnCritiqueReplyModal extends Component {
   //                            draft for this modal session (used to
   //                            decide whether to show the Discard
   //                            action — nothing to discard otherwise).
+  //   draftPending           — true until the saved draft has arrived or
+  //                            the critic starts without it. Until then
+  //                            the workspace takes no input and has no
+  //                            autosaver, so the draft can't be saved over
+  //                            unseen, and can't replace newer words.
+  //   draftLoadFailed        — true while the critic has to choose between
+  //                            trying again and starting fresh.
   //   draftRestoreNotice     — null | "restored" | "image_version_missing"
   //                            | { kind: "image_version_outdated", label }
   //   _restoringDraft        — internal flag set during initial state
@@ -958,11 +967,16 @@ export default class NpnCritiqueReplyModal extends Component {
   //                            we just received.
   @tracked draftStatus = DRAFT_STATUS.IDLE;
   @tracked draftHasSaved = false;
+  @tracked draftPending = false;
+  @tracked draftLoadFailed = false;
   @tracked draftRestoreNotice = null;
   // True while Minimize is awaiting its forced draft flush — drives the
   // button's disabled + "Saving…" state so the critic can't double-fire.
   @tracked _minimizing = false;
   _autosaver = null;
+  _draftAttempt = 0;
+  // Quotes sent here from the topic before the draft arrived.
+  _waitingQuotes = [];
   _restoringDraft = false;
 
   // Leaving with unsaved work (see confirmLeave):
@@ -1828,13 +1842,10 @@ export default class NpnCritiqueReplyModal extends Component {
       // posted reply.
       this._initializeFromPost();
     } else {
-      // New-critique flow: kick off the server-draft restore +
-      // autosaver setup. Async, so the modal renders an empty
-      // workspace first and fills it in once the GET resolves (or
-      // stays empty if there's no draft). Insert any "Copy to Critique"
-      // initial quote AFTER the restore resolves so it appends to the
-      // restored content instead of being overwritten.
-      this._initializeDraftSync().then(() => this._maybeInsertInitialQuote());
+      // New-critique flow: async, so the modal renders an empty
+      // workspace first and fills it in once the saved draft arrives (or
+      // stays empty if there's no draft).
+      this._loadDraft();
     }
 
     // After `_restoreVoiceNoteFromPost`, which yields once for the same
@@ -1996,6 +2007,10 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   insertExternalQuote(markdown) {
     if (this._destroyed || !markdown) {
+      return;
+    }
+    if (this.draftPending) {
+      this._waitingQuotes.push(markdown);
       return;
     }
     this.activeWritingContext = WRITING_CONTEXT_OVERALL;
@@ -4389,6 +4404,10 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._voiceBusy) {
       return true;
     }
+    if (this.draftPending) {
+      // A reply moved over from the composer is kept nowhere else.
+      return !!this.args.model?.initialText;
+    }
     if (this.draftsEnabled && !this.hasMeaningfulDraftContent) {
       return false;
     }
@@ -4417,7 +4436,7 @@ export default class NpnCritiqueReplyModal extends Component {
         return false;
       }
       if (this.wouldLoseWork) {
-        const draftFailed = this.draftsEnabled && !this._voiceBusy;
+        const draftFailed = this._autosaver && !this._voiceBusy;
         const discard = await this._ask({
           message: i18n("post.cancel_composer.confirm_edit"),
           confirmButtonLabel: "post.cancel_composer.discard_edit",
@@ -4444,7 +4463,7 @@ export default class NpnCritiqueReplyModal extends Component {
   // Gives up after a while: a connection that hangs must not hold the
   // workspace open without a word.
   async _saveDraftBeforeLeaving() {
-    if (!this.draftsEnabled || !this._autosaver) {
+    if (!this._autosaver) {
       return;
     }
     let timer;
@@ -4591,7 +4610,7 @@ export default class NpnCritiqueReplyModal extends Component {
   // plain close makes no "saved" promise (unlike Minimize, which awaits
   // the flush and only docks on success).
   _flushDraftBestEffort() {
-    if (!this.draftsEnabled || !this._autosaver) {
+    if (!this._autosaver) {
       return;
     }
     try {
@@ -4613,7 +4632,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     // The save below keeps everything but a take.
     if (
-      (this._voiceBusy || !this.draftsEnabled) &&
+      (this._voiceBusy || !this._autosaver) &&
       this.wouldLoseWork &&
       !(await this.confirmLeave())
     ) {
@@ -4625,7 +4644,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     // Without server drafts there's nothing for the dock to resume from,
     // so fall back to a normal close.
-    if (!this.draftsEnabled || !this._autosaver) {
+    if (!this._autosaver) {
       this.args.closeModal?.();
       return;
     }
@@ -10098,6 +10117,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
   get draftStatusLabel() {
     switch (this.draftStatus) {
+      case DRAFT_STATUS.LOADING:
+        return i18n("npn_critique_reply.modal.drafts.status_loading");
       case DRAFT_STATUS.SAVING:
         return i18n("npn_critique_reply.modal.drafts.status_saving");
       case DRAFT_STATUS.SAVED:
@@ -10131,40 +10152,92 @@ export default class NpnCritiqueReplyModal extends Component {
       : null;
   }
 
-  // Async kickoff from the constructor: fetch any saved draft, apply
-  // it to local state, set up the debounced autosaver. Stays a no-op
-  // when drafts are disabled or the topic is missing.
-  async _initializeDraftSync() {
-    if (!this.draftsEnabled) {
-      return;
-    }
+  get draftLoading() {
+    return this.draftStatus === DRAFT_STATUS.LOADING;
+  }
+
+  // Fetches the saved draft and restores it. If that fails or takes too
+  // long, the critic can try again or start fresh, and an answer that comes
+  // late still counts until they do.
+  @action
+  async _loadDraft() {
     const topicId = this.topic?.id;
-    if (!topicId) {
+    if (!this.draftsEnabled || !topicId) {
+      // Yields once: the constructor's render frame can't read what the
+      // quote changes.
+      await null;
+      this._maybeInsertInitialQuote();
       return;
     }
 
-    this._autosaver = new DraftAutosaver({
-      topicId,
-      onStatus: (status, _error, payload) =>
-        this._onDraftSaveStatus(status, payload),
-      buildPayload: () => this._buildDraftPayload(),
-    });
+    const attempt = ++this._draftAttempt;
+    const isCurrent = () => !this._destroyed && attempt === this._draftAttempt;
+    const offerChoice = () => {
+      if (isCurrent()) {
+        this.draftStatus = DRAFT_STATUS.IDLE;
+        this.draftLoadFailed = true;
+      }
+    };
 
+    this.draftPending = true;
+    this.draftStatus = DRAFT_STATUS.LOADING;
+    const timer = setTimeout(offerChoice, DRAFT_LOAD_MS);
     try {
       const draft = await loadServerDraft(topicId);
-      if (this._destroyed) {
+      if (!isCurrent()) {
         return;
       }
       if (draft) {
         this._restoreSavedWork(() => this._restoreDraft(draft));
         this.draftHasSaved = true;
       }
+      this._startWriting();
     } catch (e) {
-      // Restore failures are non-fatal — the modal still opens, the
-      // user can type, and the next autosave will overwrite whatever
-      // was there before. We deliberately do NOT surface a banner.
+      offerChoice();
       this._recordError("draft_restore", e, { topicId }, "warn");
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  // The critic may have scrolled down while the draft was on its way.
+  @action
+  scrollToNotice(element) {
+    element.scrollIntoView({ block: "nearest" });
+  }
+
+  // The old draft stays on the server until the first save replaces it.
+  @action
+  startFresh() {
+    this._draftAttempt++;
+    this._startWriting();
+  }
+
+  _startWriting() {
+    const answered = this.draftLoadFailed;
+    this._autosaver = new DraftAutosaver({
+      topicId: this.topic.id,
+      onStatus: (status, _error, payload) =>
+        this._onDraftSaveStatus(status, payload),
+      buildPayload: () => this._buildDraftPayload(),
+    });
+    this.draftPending = false;
+    this.draftLoadFailed = false;
+    this.draftStatus = DRAFT_STATUS.IDLE;
+
+    // Once the workspace takes focus again.
+    next(() => {
+      if (this._destroyed) {
+        return;
+      }
+      if (answered) {
+        this._focusWritingSurface();
+      }
+      this._maybeInsertInitialQuote();
+      this._waitingQuotes
+        .splice(0)
+        .forEach((quote) => this.insertExternalQuote(quote));
+    });
   }
 
   _onDraftSaveStatus(status, payload) {
@@ -10637,53 +10710,54 @@ export default class NpnCritiqueReplyModal extends Component {
       }
 
       const versionKey = draft.selected_image_version_key ?? null;
-      const versionStillExists = versionKey
-        ? this.versions.some((v) => v.key === versionKey)
-        : true;
+      const versionIsGone =
+        !!versionKey && !this.versions.some((v) => v.key === versionKey);
 
-      if (!versionKey || versionStillExists) {
-        // Apply the saved version selection (or leave the current one
-        // alone for a "no version specified" draft).
-        if (versionKey) {
-          this._selectedVersionKey = versionKey;
-        }
-        // Multi-image restore: prefer the explicit map when present
-        // (drafts saved after the multi-image rollout), fall back to
-        // the flat array (legacy drafts) where each entry's
-        // image_index — defaulting to 0 — drives the bucketing.
-        this._restoreAnnotationsByImage({
-          annotationsByImage: draft.annotations_by_image,
-          flatAnnotations: draft.annotations,
-          activeIndex: this._selectedImageIndex,
-          versionKey: draft.selected_image_version_key,
-        });
-        // Per-image notes restore from the draft's image_notes_by_image
-        // map. Runs after the active index is set so the active field
-        // reflects the right image.
-        this._restoreImageNotesFromDraft(draft);
-        // Image-transform restore. Drafts written after the
-        // rotate/flip rollout carry per-image transforms in
-        // `image_transforms_by_image` and a top-level
-        // `image_transform` mirror for image 0. Earlier drafts have
-        // neither; in that case the rebake step is a no-op.
-        this._restoreImageTransformsFromDraft(draft);
+      // Apply the saved version selection (or leave the current one
+      // alone for a "no version specified" draft).
+      if (versionKey && !versionIsGone) {
+        this._selectedVersionKey = versionKey;
+      }
+      // Only the first photograph has versions. When the one that was
+      // marked is gone, its marks and rotation have nothing to sit on, but
+      // everything else in the draft still applies.
+      const visual = versionIsGone
+        ? this._withoutFirstPhotographsMarks(draft)
+        : draft;
+      // Multi-image restore: prefer the explicit map when present
+      // (drafts saved after the multi-image rollout), fall back to
+      // the flat array (legacy drafts) where each entry's
+      // image_index — defaulting to 0 — drives the bucketing.
+      this._restoreAnnotationsByImage({
+        annotationsByImage: visual.annotations_by_image,
+        flatAnnotations: visual.annotations,
+        activeIndex: this._selectedImageIndex,
+        versionKey: versionIsGone ? this.selectedVersionKey : versionKey,
+      });
+      // Per-image notes restore from the draft's image_notes_by_image
+      // map. Runs after the active index is set so the active field
+      // reflects the right image.
+      this._restoreImageNotesFromDraft(draft);
+      // Image-transform restore. Drafts written after the
+      // rotate/flip rollout carry per-image transforms in
+      // `image_transforms_by_image` and a top-level
+      // `image_transform` mirror for image 0. Earlier drafts have
+      // neither; in that case the rebake step is a no-op.
+      this._restoreImageTransformsFromDraft(visual);
 
-        // Notice when a newer revision exists than the one the draft
-        // was started on — informational, not blocking.
-        const defaultKey = this.imageVersions?.default_key;
-        if (versionKey && defaultKey && versionKey !== defaultKey) {
-          const savedVersion = this.versions.find((v) => v.key === versionKey);
-          this.draftRestoreNotice = {
-            kind: "image_version_outdated",
-            label: savedVersion?.label ?? versionKey,
-          };
-        } else {
-          this.draftRestoreNotice = "restored";
-        }
-      } else {
-        // Saved version no longer exists. Restore text only; drop
-        // visual annotations and surface a notice.
+      // Notice when a newer revision exists than the one the draft
+      // was started on — informational, not blocking.
+      const defaultKey = this.imageVersions?.default_key;
+      if (versionIsGone) {
         this.draftRestoreNotice = "image_version_missing";
+      } else if (versionKey && defaultKey && versionKey !== defaultKey) {
+        const savedVersion = this.versions.find((v) => v.key === versionKey);
+        this.draftRestoreNotice = {
+          kind: "image_version_outdated",
+          label: savedVersion?.label ?? versionKey,
+        };
+      } else {
+        this.draftRestoreNotice = "restored";
       }
 
       if (draft.ui && typeof draft.ui === "object") {
@@ -10780,6 +10854,19 @@ export default class NpnCritiqueReplyModal extends Component {
         this._restoringDraft = false;
       });
     }
+  }
+
+  _withoutFirstPhotographsMarks(draft) {
+    const others = (byImage) =>
+      Object.fromEntries(
+        Object.entries(byImage ?? {}).filter(([index]) => index !== "0")
+      );
+    return {
+      annotations_by_image:
+        draft.annotations_by_image && others(draft.annotations_by_image),
+      annotations: draft.annotations?.filter((a) => a?.image_index > 0),
+      image_transforms_by_image: others(draft.image_transforms_by_image),
+    };
   }
 
   _restoreAnnotations(annotations, versionKey) {
@@ -11338,6 +11425,27 @@ export default class NpnCritiqueReplyModal extends Component {
             covers ONLY the right writing pane — the reference image and
             visual tools on the left stay visible. See below. }}
 
+        {{#if this.draftLoadFailed}}
+          <div
+            class="npn-critique-reply-modal__draft-notice
+              npn-critique-reply-modal__draft-notice--load-failed"
+            role="alert"
+            {{didInsert this.scrollToNotice}}
+          >
+            <p>{{i18n "npn_critique_reply.modal.drafts.load_failed"}}</p>
+            <DButton
+              class="btn-primary npn-critique-reply-modal__load-draft"
+              @action={{this._loadDraft}}
+              @isLoading={{this.draftLoading}}
+              @label="npn_critique_reply.modal.drafts.load_again"
+            />
+            <DButton
+              class="btn-default npn-critique-reply-modal__start-fresh"
+              @action={{this.startFresh}}
+              @label="npn_critique_reply.modal.drafts.start_fresh"
+            />
+          </div>
+        {{/if}}
         {{#if this.draftImageVersionMissingMessage}}
           <div
             class="npn-critique-reply-modal__draft-notice
@@ -11357,7 +11465,10 @@ export default class NpnCritiqueReplyModal extends Component {
           </div>
         {{/if}}
 
-        <div class="npn-critique-reply-modal__layout">
+        <div
+          class="npn-critique-reply-modal__layout"
+          inert={{this.draftPending}}
+        >
           {{! Left pane wraps the image column AND the Processing
               Example row so they share a single scroll context,
               independent from the writing pane on the right.
@@ -13977,7 +14088,7 @@ export default class NpnCritiqueReplyModal extends Component {
             @icon="eye"
             @label={{this.previewButtonLabel}}
             @title={{this.previewButtonTitle}}
-            @disabled={{this.previewBuilding}}
+            @disabled={{or this.previewBuilding this.draftPending}}
             @isLoading={{this.previewBuilding}}
           />
           <DButton
@@ -13985,7 +14096,7 @@ export default class NpnCritiqueReplyModal extends Component {
             @action={{this.postCritique}}
             @icon="reply"
             @label={{this.postButtonLabel}}
-            @disabled={{this.isPosting}}
+            @disabled={{or this.isPosting this.draftPending}}
             @isLoading={{this.isPosting}}
           />
         {{/if}}
