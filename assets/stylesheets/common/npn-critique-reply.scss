@@ -774,8 +774,11 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     font-weight: 600;
     color: var(--primary);
     // Leave room so a long heading never runs under the top-right zoom
-    // control (see `&__zoom-button`).
+    // control (see `&__zoom-button`), nor the text below it.
     padding-right: 9em;
+    .npn-critique-reply-modal__optional-visual-notes > & {
+      min-height: 2rem;
+    }
   }
 
   // "Inspect detail" zoom control, pinned to the top-right of the Optional

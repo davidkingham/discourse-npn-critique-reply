@@ -59,5 +59,18 @@ describe "NPN critique reply | the critique workspace opens" do
       width, height = photo.evaluate_script("[this.clientWidth, this.clientHeight]")
       expect(width.to_f / height).to be_within(0.02).of(600.0 / 900)
     end
+
+    it "keeps the help text clear of View Full Size" do
+      SiteSetting.npn_critique_reply_visual_notes_enabled = true
+      sign_in(Fabricate(:admin))
+      visit topic.url
+      find(".npn-critique-reply-invitation-panel__start").click
+      button = find(".npn-critique-reply-modal__zoom-button")
+      text = find(".npn-critique-reply-modal__optional-section-helper", match: :first)
+      try_until_success do
+        bottom = button.evaluate_script("this.getBoundingClientRect().bottom")
+        expect(text.evaluate_script("this.getBoundingClientRect().top")).to be >= bottom
+      end
+    end
   end
 end
