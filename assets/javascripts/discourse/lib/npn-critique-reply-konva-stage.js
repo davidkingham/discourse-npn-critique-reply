@@ -845,7 +845,8 @@ export async function createAnnotationStage({
     } else if (state.visualMode === "relationship_arrow") {
       container.style.cursor = "crosshair";
     } else {
-      container.style.cursor = "default";
+      // No tool: the stylesheet decides (zoom-in while a press enlarges).
+      container.style.cursor = "";
     }
   }
 
@@ -4118,7 +4119,7 @@ export async function createAnnotationStage({
   //                falls through to single-point behaviour inside the
   //                mouseup handler — we deliberately don't double-fire
   //                via this click event.
-  //   • null → no-op (canvas is read-only)
+  //   • null → no-op (the image reference enlarges the photograph)
   stage.on("click tap", (e) => {
     if (e.target !== stage) {
       return;

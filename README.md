@@ -26,6 +26,11 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   markers (freehand, oval or rectangle), arrows, rotate/flip. The annotated image is flattened to a JPEG and
   posted into the reply; the annotation schema is stored on the post custom
   field `npn_visual_notes` so the critique can be reopened and re-edited.
+  In the posted critique, pressing a marker (1, A1, Crop) opens the marked-up
+  image it refers to.
+- **The photograph, larger**: with no annotation tool chosen, pressing the
+  photograph opens the same full-size view as "View Full Size". A chosen tool
+  owns every press.
 - **Processing example** (optional): download the reference image, process it
   externally, and re-upload one example (post custom field
   `npn_processing_example`). Gated globally and per-topic.
@@ -47,7 +52,7 @@ modal). Composition and processing stay in scope; the copy asks that
 suggestions be tied to how they change the mood. Projects, Technical and
 Artistic + Technical requests are unaffected.
 
-- A directive line under the request pills ("{Name} asked for artistic
+- A directive line under the request values ("{Name} asked for artistic
   feedback. Start with how the image feels to you…").
 - A mood-first placeholder in the Overall Critique editor.
 - "Questions to consider" for Standard and In-depth become a sequence: what do
