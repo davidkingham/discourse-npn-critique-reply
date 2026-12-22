@@ -4,6 +4,7 @@ import {
   find,
   render,
   settled,
+  triggerEvent,
   triggerKeyEvent,
   waitFor,
   waitUntil,
@@ -13,16 +14,24 @@ import { setupRenderingTest } from "discourse/tests/helpers/component-test";
 import NpnCritiqueImageReference from "discourse/plugins/discourse-npn-critique-reply/discourse/components/npn-critique-image-reference";
 
 const IMAGE = ".npn-critique-image-reference__img";
+const CANVAS = ".npn-critique-image-reference .konvajs-content";
 const LARGE_VIEW = ".pswp";
 
 const visualMode = tracked(null);
 const pointerRecording = tracked(null);
+const pressed = [];
+const addPin = () => pressed.push("pin");
+const addPathPoint = () => pressed.push("point");
 
 async function renderReference() {
   await render(
     <template>
       <NpnCritiqueImageReference
+        @eyePathCreating={{true}}
+        @eyePathInteractionMode="points"
         @imageUrl="/images/d-logo-sketch.png"
+        @onAddEyePathPoint={{addPathPoint}}
+        @onImageClick={{addPin}}
         @pointerRecording={{pointerRecording.value}}
         @visualMode={{visualMode.value}}
       />
@@ -31,6 +40,26 @@ async function renderReference() {
   // The test page keeps it off screen, where a lazy image never loads.
   find(".npn-critique-image-reference__img").loading = "eager";
   await waitFor(".npn-critique-image-reference.is-enlargeable");
+}
+
+// One tap, with what a phone's browser sends for it: the touch, and then the
+// mouse events of a click unless the page has dealt with the touch.
+async function tap(selector) {
+  const target = find(selector);
+  const { left, top, width, height } = target.getBoundingClientRect();
+  const at = { clientX: left + width / 2, clientY: top + height / 2 };
+  const touch = new Touch({ identifier: 1, target, ...at });
+  const options = { bubbles: true, cancelable: true, changedTouches: [touch] };
+
+  target.dispatchEvent(
+    new TouchEvent("touchstart", { ...options, touches: [touch] })
+  );
+  if (target.dispatchEvent(new TouchEvent("touchend", options))) {
+    for (const type of ["mousedown", "mouseup", "click"]) {
+      await triggerEvent(target, type, at);
+    }
+  }
+  await settled();
 }
 
 async function closed() {
@@ -45,6 +74,7 @@ module(
     hooks.beforeEach(function () {
       visualMode.value = null;
       pointerRecording.value = null;
+      pressed.length = 0;
     });
 
     test("a press opens the photograph when no tool is chosen", async function (assert) {
@@ -112,6 +142,29 @@ module(
           .dom(LARGE_VIEW, document.body)
           .doesNotExist(`${mode}: the press is for the tool`);
       }
+    });
+
+    test("one tap on a phone is one press", async function (assert) {
+      await renderReference();
+
+      for (const [mode, expected] of [
+        ["numbered_notes", "pin"],
+        ["eye_path", "point"],
+      ]) {
+        visualMode.value = mode;
+        await settled();
+        await waitFor(".npn-critique-image-reference.is-konva-active");
+        await tap(CANVAS);
+        assert.deepEqual(pressed.splice(0), [expected], mode);
+      }
+
+      visualMode.value = null;
+      await settled();
+      await tap(IMAGE);
+      await waitFor(`${LARGE_VIEW}--open`, { rootElement: document });
+      assert.deepEqual(pressed, [], "without a tool it opens the photograph");
+      window.pswp.close();
+      await closed();
     });
 
     test("a double tap on the X closes only the large view", async function (assert) {

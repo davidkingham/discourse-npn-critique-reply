@@ -4111,6 +4111,17 @@ export async function createAnnotationStage({
     previewLayer.batchDraw();
   }
 
+  // After a touch, the browser also sends the mouse events of a click, and
+  // the handlers below take both: one press would add two notes, and Eye
+  // Path would save a point twice. So with a tool chosen, a touch stays a
+  // touch. Without one, the click has to arrive: it opens the photograph
+  // larger. A scroll or pinch is not cancelable by the time it ends.
+  stage.getContent().addEventListener("touchend", (event) => {
+    if (state.visualMode && event.cancelable) {
+      event.preventDefault();
+    }
+  });
+
   // Click / tap on empty area handler.
   //   • numbered_notes → add pin
   //   • crop_suggestion → no-op on click (handled by drag below)
