@@ -19,6 +19,14 @@
   white-space: nowrap;
 }
 
+// "Reply to Sarah" on a post (npn-reply-to-name-button.gjs). Core shows only an
+// icon here on phones and never wraps the row, so with the label the last
+// buttons slide out of sight. Let them move to a second line instead.
+nav.post-controls .actions:has(> .npn-reply-to-name.create) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 // The plugin-owned footer reply area (npn-critique-reply-footer-buttons.gjs).
 // While it is rendered, the native Reply button — a direct child of
 // `.topic-footer-main-buttons`, ours sit inside the outlet's span — is
