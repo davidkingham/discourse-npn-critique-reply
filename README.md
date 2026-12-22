@@ -40,6 +40,10 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   and can be minimized to a persistent dock and resumed across devices.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
   editing (`PostRevisor` under the hood).
+- **Leaving with unsaved work**: an edit has no draft, so every way out of a
+  changed one (the X, Escape, Cancel, Back, a link, another dialog) asks first,
+  with Discourse's own question. A new critique keeps its draft and asks only
+  while a voice note is being recorded.
 
 The reply is created through the standard `PostCreator` / `PostRevisor` (no
 guardian skipping), so critiques are ordinary posts — nothing about reading,
