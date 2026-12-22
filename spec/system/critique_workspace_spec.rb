@@ -64,6 +64,36 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_no_css(".npn-critique-reply-modal__load-work")
   end
 
+  it "keeps a correction made with Discourse's own editor" do
+    critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:markdown])
+    critique = Fabricate(:post, topic:, user: critic, raw: "The light holds my eye, not the ridge.")
+    critique.custom_fields["npn_visual_notes"] = {
+      "schema_version" => 2,
+      "overall_critique_text" => critique.raw,
+      "source" => {
+        "image_version_key" => "original",
+      },
+      "annotations" => [],
+    }
+    critique.save_custom_fields
+    editor = ".npn-critique-reply-modal .d-editor-input"
+
+    visit topic.url
+    find("#post_2 .post-controls .post-action-menu__edit").click
+    find("#reply-control .d-editor-input").fill_in(with: "The ridge holds my eye.")
+    find("#reply-control .save-or-cancel .create").click
+    expect(page).to have_css("#post_2 .cooked", text: "The ridge holds my eye.")
+
+    find("#post_2 .show-more-actions").click
+    find("#post_2 .post-action-menu__npn-edit-critique").click
+    expect(page).to have_field(with: "The ridge holds my eye.")
+    expect(page).to have_no_css(".npn-critique-reply-modal__draft-notice")
+    find(editor).fill_in(with: "The ridge holds my eye. So does the sky.")
+    find(".npn-critique-reply-modal__post").click
+    expect(page).to have_css("#post_2 .cooked", text: "So does the sky.")
+    expect(critique.reload.raw).to eq("The ridge holds my eye. So does the sky.")
+  end
+
   # Discourse warns about code that it will break, and stops a test at it.
   it "gives the visual tools to the chosen groups" do
     group = Fabricate(:group)

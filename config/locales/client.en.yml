@@ -568,6 +568,10 @@ en:
           # a newer revision is available since the draft was started.
           image_version_outdated: "This draft was started on %{label}. A newer revision is available."
 
+        # A posted critique was changed with Discourse's own editor, in a way
+        # that the workspace can't fully show.
+        unplaced_changes: "This critique was changed outside the workspace, and not every change fits in here. Words without a place are at the end of your overall critique. Marks or recordings that were taken out are still here. Please check it before you update."
+
         # While the workspace gets the saved work: the draft of a new
         # critique, or the text of a posted one. Shown only when that is slow
         # or fails, whether or not there is a draft.

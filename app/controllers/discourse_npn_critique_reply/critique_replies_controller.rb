@@ -112,8 +112,16 @@ module DiscourseNpnCritiqueReply
       # users, and deleted posts can't be edited through this endpoint.
       guardian.ensure_can_edit!(post)
 
+      # Someone corrected the post after the workspace had opened it. An update
+      # that was sent again, because its answer got lost, may go through.
+      digest = params[:text_digest].presence
+      if digest && digest != PostedText.digest(post.raw) && raw != post.raw
+        render_json_error I18n.t("npn_critique_reply.errors.changed_meanwhile"), status: 409
+        return
+      end
+
       revisor = PostRevisor.new(post)
-      success = revisor.revise!(current_user, raw: raw)
+      success = revisor.revise!(current_user, { raw: raw }, expected_raw: post.raw)
 
       # revise! returns false BOTH on a genuine failure (which populates
       # post.errors) AND on a no-op edit where the raw is byte-identical

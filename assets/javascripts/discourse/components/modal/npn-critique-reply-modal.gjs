@@ -60,7 +60,7 @@ import {
   recentPluginErrors,
 } from "../../lib/npn-critique-reply-error-bus";
 import {
-  loadPostRaw,
+  loadPostText,
   postCritique as postCritiqueRequest,
   updateCritique as updateCritiqueRequest,
 } from "../../lib/npn-critique-reply-api";
@@ -3143,6 +3143,12 @@ export default class NpnCritiqueReplyModal extends Component {
     );
   }
 
+  // The post was changed without the workspace, in a way that it can't fully
+  // show (see PostedText on the server).
+  @tracked hasUnplacedChanges = false;
+  // Which text of the post is being edited.
+  _editedTextDigest = null;
+
   // True while the edited critique's text, which may hold a voice note, isn't
   // here.
   _voiceNoteUnknown = false;
@@ -3173,7 +3179,7 @@ export default class NpnCritiqueReplyModal extends Component {
 
   async _findVoiceNoteInPost(post) {
     this._voiceNoteUnknown = true;
-    const raw = post.raw ?? (await loadPostRaw(post.id));
+    const raw = post.raw ?? (await loadPostText(post.id)).raw;
     if (this._destroyed) {
       return;
     }
@@ -9487,7 +9493,8 @@ export default class NpnCritiqueReplyModal extends Component {
             selectedKey,
             visualNotes,
             processingExamplePayload,
-            voiceNotePayload
+            voiceNotePayload,
+            this._editedTextDigest
           )
         : await postCritiqueRequest(
             topicId,
@@ -10190,7 +10197,7 @@ export default class NpnCritiqueReplyModal extends Component {
     const timer = setTimeout(giveUp, LOAD_MS);
     try {
       const work = this.isEditing
-        ? await loadPostRaw(this.editingPost.id)
+        ? await loadPostText(this.editingPost.id)
         : await loadServerDraft(this.topic.id);
       if (!isCurrent()) {
         return;
@@ -10502,32 +10509,26 @@ export default class NpnCritiqueReplyModal extends Component {
   //
   // Mostly synchronous: the post's `npn_visual_notes` serializer
   // attribute and id are already present on the model that the
-  // post-menu button hands us. The post's `raw` field is NOT
-  // always populated though — Discourse only serializes `cooked`
-  // (HTML) into the topic post stream by default, and `raw` is
-  // typically loaded lazily for editing flows. So:
-  //
-  //   • If `post.raw` is already populated (immediately after
-  //     creating the post in the same session, or after the user
-  //     hits the standard composer Edit), we use it directly.
-  //   • Otherwise `_loadWork` fetches it, and the workspace stays
-  //     locked until `this.overallCritiqueText` has it (legacy
-  //     posts only; v2 posts restore text structurally from the
-  //     payload). This is the page-refresh case — without the fetch the
-  //     textarea would open empty even though the post body is
-  //     intact server-side.
+  // post-menu button hands us. The text of a legacy post is not:
+  // `post.raw` is missing after a page refresh, and may be older than
+  // the post once someone corrected it. So `_loadWork` always fetches
+  // it, and the workspace stays locked until `this.overallCritiqueText`
+  // has it. v2 posts restore their text structurally from the payload.
   _initializeFromPost() {
     const post = this.editingPost;
     if (!post) {
       return;
     }
     const payload = post.npn_visual_notes;
+    this._editedTextDigest = post.npn_critique_text_digest;
+    this.hasUnplacedChanges = !!payload?.unplaced_changes;
     // Posts written under the v2 schema store overall critique + per-
     // image notes structurally in the payload, so we restore them
-    // directly and never re-parse the prose body (which can't reliably
-    // tell overall text from image notes). Older posts (v1 / no
-    // payload) fall back to parsing the raw body into the OVERALL
-    // context — legacy critiques never had separate image notes.
+    // directly and never re-parse the prose body. When the post was
+    // changed without the workspace, the server has put its words in
+    // there. Older posts (v1 / no payload) fall back to parsing the raw
+    // body into the OVERALL context — legacy critiques never had
+    // separate image notes.
     const usesStructuredText =
       payload && Number(payload.schema_version) >= 2;
 
@@ -10537,8 +10538,6 @@ export default class NpnCritiqueReplyModal extends Component {
           ? payload.overall_critique_text
           : "";
       this._restoreVoiceNoteFromPost(post);
-    } else if (post.raw) {
-      this._restorePostRaw(post.raw);
     } else {
       this._loadWork();
     }
@@ -10623,9 +10622,10 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  // The post model gets the text too, so that the next edit has it.
-  _restorePostRaw(raw) {
+  // The post model gets the text too, for its voice note.
+  _restorePostRaw({ raw, npn_critique_text_digest }) {
     this.editingPost.raw = raw;
+    this._editedTextDigest = npn_critique_text_digest;
     this.overallCritiqueText = this._parseCritiqueTextFromRaw(raw);
     this._restoreVoiceNoteFromPost(this.editingPost);
   }
@@ -11524,6 +11524,15 @@ export default class NpnCritiqueReplyModal extends Component {
             role="status"
           >
             {{this.draftImageVersionMissingMessage}}
+          </div>
+        {{/if}}
+        {{#if this.hasUnplacedChanges}}
+          <div
+            class="npn-critique-reply-modal__draft-notice
+              npn-critique-reply-modal__draft-notice--unplaced-changes"
+            role="status"
+          >
+            {{i18n "npn_critique_reply.modal.unplaced_changes"}}
           </div>
         {{/if}}
         {{#if this.draftImageVersionOutdatedMessage}}

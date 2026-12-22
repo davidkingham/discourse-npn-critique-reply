@@ -109,6 +109,7 @@ after_initialize do
   require_relative "lib/discourse_npn_critique_reply/visual_notes_normalizer"
   require_relative "lib/discourse_npn_critique_reply/processing_example_normalizer"
   require_relative "lib/discourse_npn_critique_reply/voice_note_normalizer"
+  require_relative "lib/discourse_npn_critique_reply/posted_text"
   require_relative "lib/discourse_npn_critique_reply/unanswered_critics"
   require_relative "app/controllers/discourse_npn_critique_reply/critique_replies_controller"
   require_relative "app/controllers/discourse_npn_critique_reply/drafts_controller"
@@ -209,7 +210,8 @@ after_initialize do
   ) { DiscourseNpnCritiqueReply::UnansweredCritics.for(topic: object.topic, user: scope.user) }
 
   # Surface the stored visual-notes payload on the Post JSON so the
-  # client can reopen a critique reply for editing. Restricted to
+  # client can reopen a critique reply for editing, with the words as the
+  # post has them now (see PostedText). Restricted to
   # signed-in viewers (anon has no edit affordance) and to posts
   # that actually have the field set (skip emitting `null` for every
   # post in the topic). Each include_condition read triggers a
@@ -224,7 +226,21 @@ after_initialize do
       SiteSetting.npn_critique_reply_enabled && scope&.user.present? &&
         object.custom_fields["npn_visual_notes"].present?
     end,
-  ) { object.custom_fields["npn_visual_notes"] }
+  ) { DiscourseNpnCritiqueReply::PostedText.apply(object) }
+
+  # Which text of the post the workspace opened. It comes back with the update,
+  # so that an update can't replace a correction made in the meantime.
+  add_to_serializer(
+    :post,
+    :npn_critique_text_digest,
+    include_condition: -> do
+      SiteSetting.npn_critique_reply_enabled && scope&.user.present? &&
+        (
+          object.custom_fields["npn_visual_notes"].present? ||
+            object.custom_fields["npn_processing_example"].present?
+        )
+    end,
+  ) { DiscourseNpnCritiqueReply::PostedText.digest(object.raw) }
 
   # Surface the stored processing-example payload on the Post JSON so
   # the client can restore the upload preview when reopening a

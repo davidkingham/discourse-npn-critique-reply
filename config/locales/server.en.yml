@@ -4,6 +4,7 @@ en:
       empty_raw: "Write a critique before posting."
       cannot_reply: "You do not have permission to reply to this topic."
       create_failed: "Couldn't create that reply. Please try again."
+      changed_meanwhile: "This critique was changed after you opened it, so your update wasn't saved. Copy your words, close the workspace and open the critique again."
   site_settings:
     npn_critique_reply_enabled: "Master switch for the NPN critique-reply plugin. When off, the footer button, OP invitation panel, modal route, draft endpoints, and serializer metadata are all hidden."
     npn_critique_reply_enabled_category_ids: "Categories in which the critique-reply helper is active. Leave empty to fall back to topic metadata (topics flagged as submissions by the sibling plugin)."

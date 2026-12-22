@@ -247,6 +247,67 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     assert.true(this.saved[0].raw.endsWith("The reeds glow softly."));
   });
 
+  test("an older critique opens as the post is now", async function (assert) {
+    pretender.get("/posts/3.json", () =>
+      response({ raw: "The reeds shine.", npn_critique_text_digest: "new" })
+    );
+    await this.open({
+      editingPost: {
+        id: 3,
+        raw: "The reeds glow.",
+        npn_critique_text_digest: "newer than the text",
+      },
+    });
+    assert.dom(TEXT).hasValue("The reeds shine.");
+
+    await click(POST);
+    assert.strictEqual(this.saved[0].text_digest, "new");
+  });
+
+  test("an edit says which text it started from", async function (assert) {
+    const editingPost = {
+      id: 3,
+      raw: "The reeds glow.",
+      npn_critique_text_digest: "opened",
+      npn_visual_notes: {
+        schema_version: 2,
+        overall_critique_text: "The reeds glow.",
+      },
+    };
+    const refusal = "This critique was changed after you opened it.";
+    pretender.put("/npn-critique-reply/posts/3/critique", (request) => {
+      this.saved.push(JSON.parse(request.requestBody));
+      return response(409, { errors: [refusal] });
+    });
+    await this.open({ editingPost });
+    assert.dom(NOTICE).doesNotExist("nobody is warned for nothing");
+
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(POST);
+    assert.strictEqual(this.saved[0].text_digest, "opened");
+    assert.dom(ERROR).includesText(refusal);
+    assert.dom(TEXT).isEnabled().hasValue("The reeds glow softly.");
+  });
+
+  test("an edit says when the post has changes without a place", async function (assert) {
+    await this.open({
+      editingPost: {
+        id: 3,
+        raw: "The reeds glow.",
+        npn_visual_notes: {
+          schema_version: 2,
+          overall_critique_text: "The reeds glow.\n\nEdit: and they shine.",
+          unplaced_changes: true,
+        },
+      },
+    });
+    assert.dom(`${NOTICE}--unplaced-changes`).exists();
+    assert.dom(TEXT).hasValue("The reeds glow.\n\nEdit: and they shine.");
+
+    await click(POST);
+    assert.strictEqual(this.saved.length, 1, "the critic can still update");
+  });
+
   test("an edit doesn't take off a voice note it couldn't load", async function (assert) {
     let online = false;
     pretender.get("/posts/3.json", () =>

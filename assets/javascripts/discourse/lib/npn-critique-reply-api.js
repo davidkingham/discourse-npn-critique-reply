@@ -70,14 +70,14 @@ export function postCritique(
  * whatever is written next.
  *
  * @param {number} postId
- * @returns {Promise<string>}
+ * @returns {Promise<Object>} the post, with its `raw`
  */
-export async function loadPostRaw(postId) {
+export async function loadPostText(postId) {
   const post = await ajax(`/posts/${postId}.json`, { ignoreUnsent: false });
   if (!post?.raw) {
     throw new Error("The post came without its text");
   }
-  return post.raw;
+  return post;
 }
 
 /**
@@ -108,7 +108,8 @@ export function updateCritique(
   selectedImageVersionKey,
   visualNotes = null,
   processingExample = null,
-  voiceNote = null
+  voiceNote = null,
+  textDigest = null
 ) {
   // Note: BOTH `visual_notes` and `processing_example` are always
   // present in the update body. Distinguishing "key absent" (preserve
@@ -123,6 +124,9 @@ export function updateCritique(
     // Always present, like the two above: null clears the stored
     // `npn_voice_note` when the critic removed the recording.
     voice_note: voiceNote ?? null,
+    // Which text the workspace opened. The server refuses the update when the
+    // post has been changed since.
+    text_digest: textDigest ?? null,
   };
   return ajax(`/npn-critique-reply/posts/${postId}/critique`, {
     type: "PUT",

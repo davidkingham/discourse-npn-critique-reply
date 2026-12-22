@@ -80,8 +80,8 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
       });
       await settled();
     };
-    this.edit = (post) =>
-      this.open({ editingPost: { id: 3, raw: "The reeds glow.", ...post } });
+    pretender.get("/posts/3.json", () => response({ raw: "The reeds glow." }));
+    this.edit = () => this.open({ editingPost: { id: 3 } });
 
     // What the router does when a link is followed.
     this.changeRoute = async () => {
@@ -111,8 +111,7 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
   });
 
   test("text that arrives late is not a change", async function (assert) {
-    pretender.get("/posts/3.json", () => response({ raw: "The reeds glow." }));
-    await this.edit({ raw: undefined });
+    await this.edit();
     assert.dom(TEXT).hasValue("The reeds glow.");
 
     await click(`${WORKSPACE} .modal-close`);

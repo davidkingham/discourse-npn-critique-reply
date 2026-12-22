@@ -12,6 +12,7 @@ import {
 import { module, test } from "qunit";
 import ModalContainer from "discourse/components/modal-container";
 import { setupRenderingTest } from "discourse/tests/helpers/component-test";
+import pretender, { response } from "discourse/tests/helpers/create-pretender";
 import NpnCritiqueReplyModal from "discourse/plugins/discourse-npn-critique-reply/discourse/components/modal/npn-critique-reply-modal";
 import NpnCritiqueProcessingExampleImage from "discourse/plugins/discourse-npn-critique-reply/discourse/components/npn-critique-processing-example-image";
 
@@ -76,6 +77,8 @@ module(
         npn_critique_reply_visual_notes_enabled: true,
         npn_critique_reply_server_drafts_enabled: false,
       });
+
+      pretender.get("/posts/3.json", () => response(POST));
 
       await render(<template><ModalContainer /></template>);
       getOwner(this)
