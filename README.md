@@ -29,13 +29,13 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   In the posted critique, pressing a marker (1, A1, Crop) opens the marked-up
   image it refers to.
 - **The photograph, larger**: with no annotation tool chosen, pressing the
-  photograph opens the same full-size view as "View Full Size". A chosen tool
-  owns every press.
+  photograph, or the empty space beside it, opens the same full-size view as
+  "View Full Size". A chosen tool owns every press.
 - **Processing example** (optional): download the reference image, process it
   externally, and re-upload one example (post custom field
   `npn_processing_example`). Gated globally and per-topic.
-  Pressing the example in the workspace opens it larger, whatever tool is
-  chosen: the tools only draw on the photograph.
+  Pressing the example in the workspace, or the empty space beside it, opens
+  it larger, whatever tool is chosen: the tools only draw on the photograph.
 - **Server-side drafts**: in-progress critiques autosave to the `PluginStore`
   and can be minimized to a persistent dock and resumed across devices.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for

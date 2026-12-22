@@ -76,6 +76,9 @@ export default class NpnCritiqueImageReference extends Component {
   // Opens the full-size view; handed up by the link beside the image.
   _openFullSize = null;
 
+  // See `notePress`.
+  _pressBeganBeside = false;
+
   get altText() {
     return this.args.alt ?? i18n("npn_critique_reply.modal.image_alt");
   }
@@ -196,6 +199,25 @@ export default class NpnCritiqueImageReference extends Component {
       // hold focus, so without this it would land on the whole workspace.
       this._imageElement?.focus({ preventScroll: true });
       this.openDetailLightbox();
+    }
+  }
+
+  // The empty space beside the photograph, inside the same box, opens it
+  // too. Only for a press that began there: a stroke drawn past the edge of
+  // the photograph ends in a click on the box as well, maybe with its tool
+  // put away by then. And a press that only closes an open menu isn't one.
+  @action
+  notePress(event) {
+    this._pressBeganBeside =
+      event.target === event.currentTarget &&
+      this.canEnlarge &&
+      !this.args.menuOpen;
+  }
+
+  @action
+  enlargeFromBeside(event) {
+    if (event.target === event.currentTarget && this._pressBeganBeside) {
+      this.enlarge();
     }
   }
 
@@ -723,7 +745,11 @@ export default class NpnCritiqueImageReference extends Component {
         {{didUpdate this.reportZoomState this.canZoom}}
         {{willDestroy this.reportZoomTeardown}}
       >
-        <div class="npn-critique-image-reference__frame">
+        <div
+          class="npn-critique-image-reference__frame"
+          {{on "pointerdown" this.notePress}}
+          {{on "click" this.enlargeFromBeside}}
+        >
           <img
             class="npn-critique-image-reference__img"
             src={{@imageUrl}}

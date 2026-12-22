@@ -57,6 +57,7 @@ export async function saveDraft(topicId, payload) {
     contentType: "application/json",
     processData: false,
     dataType: "json",
+    ignoreUnsent: false,
   });
   return response?.draft ?? null;
 }

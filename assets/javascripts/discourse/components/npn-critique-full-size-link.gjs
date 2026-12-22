@@ -17,7 +17,6 @@ const DOUBLE_TAP_MS = 500;
 // function that opens the view.
 export default class NpnCritiqueFullSizeLink extends Component {
   _anchor = null;
-  _escapeHandler = null;
   _lastTapInView = -Infinity;
 
   // The view's X sits right above the workspace's own X, and the view drops
@@ -38,11 +37,7 @@ export default class NpnCritiqueFullSizeLink extends Component {
 
   willDestroy() {
     super.willDestroy(...arguments);
-    if (this._escapeHandler) {
-      window.removeEventListener("keydown", this._escapeHandler, true);
-      this._escapeHandler = null;
-      window.removeEventListener("click", this._onClick, true);
-    }
+    window.removeEventListener("click", this._onClick, true);
   }
 
   @action
@@ -53,7 +48,7 @@ export default class NpnCritiqueFullSizeLink extends Component {
 
   @action
   async open() {
-    this._wireEscape();
+    window.addEventListener("click", this._onClick, true);
     // NOTE: do NOT pass siteSettings (or any large object) as the 2nd
     // arg — `lightbox()` treats it as `additionalData` and copies every
     // key onto each slide, so `siteSettings.title` ("Discourse") would
@@ -64,36 +59,6 @@ export default class NpnCritiqueFullSizeLink extends Component {
       return;
     }
     this._anchor.click();
-  }
-
-  // The workspace DModal listens for Escape in the CAPTURE phase on
-  // documentElement; PhotoSwipe's own Escape handler is bubble-phase
-  // (and the lib disables PhotoSwipe's built-in escKey), so without
-  // help, Escape closes the workspace and leaves the lightbox up.
-  // Register a capture-phase handler on `window` (the outermost target
-  // → fires first in the capture phase, before any document /
-  // documentElement listener): when a PhotoSwipe overlay is open, close
-  // IT and stop the event so the modal stays; otherwise let Escape fall
-  // through to the modal as normal. Wired once per component; inert when
-  // no lightbox is open; removed on teardown.
-  _wireEscape() {
-    if (this._escapeHandler) {
-      return;
-    }
-    this._escapeHandler = (event) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      const pswp = document.querySelector(".pswp");
-      if (!pswp) {
-        return;
-      }
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      pswp.querySelector("button.pswp__button--close")?.click();
-    };
-    window.addEventListener("keydown", this._escapeHandler, true);
-    window.addEventListener("click", this._onClick, true);
   }
 
   // href = full-res source, dims drive zoom-to-100%. Visually hidden via

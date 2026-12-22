@@ -3,6 +3,7 @@ import Component from "@glimmer/component";
 import { concat, fn } from "@ember/helper";
 import { on } from "@ember/modifier";
 import { action } from "@ember/object";
+import { addObserver, removeObserver } from "@ember/object/observers";
 import { getOwner } from "@ember/owner";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import willDestroy from "@ember/render-modifiers/modifiers/will-destroy";
@@ -169,6 +170,9 @@ const LARGE_IMAGE_VIEWS = Object.freeze([
 // same two strings), so they must stay stable.
 const WRITING_CONTEXT_OVERALL = "overall";
 const WRITING_CONTEXT_IMAGE = "image";
+
+// Tells our own question apart from other messages in the shared dialog.
+const LEAVE_QUESTION_CLASS = "npn-critique-leave-question";
 
 const PROJECT_VIEW_WALL = "wall";
 const PROJECT_VIEW_FOCUS = "focus";
@@ -966,12 +970,14 @@ export default class NpnCritiqueReplyModal extends Component {
   //   _askingToLeave — the question is on screen.
   //   _leaving       — the work is posted, handed over or given up, so
   //                    nothing may ask any more.
-  //   _undoingBack   — the next history event is our own `forward()`.
+  //   _undoingBack   — the next history event is our own doing.
+  //   _historyIndex  — where this page sits in the browser's history.
   _savedWork = null;
   _voiceBusy = false;
   _askingToLeave = false;
   _leaving = false;
   _undoingBack = false;
+  _historyIndex = window.navigation?.currentEntry?.index;
 
   willDestroy() {
     this._voicePointerCapture?.capture.stop();
@@ -1010,7 +1016,7 @@ export default class NpnCritiqueReplyModal extends Component {
     // happens to still be attached when the modal closes.
     if (this._processingExampleMenuOutsideHandler) {
       document.removeEventListener(
-        "mousedown",
+        "pointerup",
         this._processingExampleMenuOutsideHandler,
         true
       );
@@ -1019,7 +1025,7 @@ export default class NpnCritiqueReplyModal extends Component {
     // Same teardown for the Rotate / Flip menus.
     if (this._rotateMenuOutsideHandler) {
       document.removeEventListener(
-        "mousedown",
+        "pointerup",
         this._rotateMenuOutsideHandler,
         true
       );
@@ -1027,7 +1033,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     if (this._flipMenuOutsideHandler) {
       document.removeEventListener(
-        "mousedown",
+        "pointerup",
         this._flipMenuOutsideHandler,
         true
       );
@@ -4254,6 +4260,17 @@ export default class NpnCritiqueReplyModal extends Component {
   // is already half-closed by the time we'd get to ignore the call.
   @action
   async beforeClose({ initiatedBy } = {}) {
+    // Escape comes here first, even with something on top of the workspace.
+    // A photograph's large view (the topic's own too) or a message goes
+    // before the workspace does.
+    if (window.pswp) {
+      window.pswp.close();
+      return false;
+    }
+    if (this.dialog.show && !this._askingToLeave) {
+      this.dialog.cancel();
+      return false;
+    }
     // Photographer's Notes panel is the topmost layer — X / Escape /
     // click-outside closes it first, leaving the workspace open. (DModal
     // listens for Escape in the capture phase on documentElement, so an
@@ -4362,10 +4379,7 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.wouldLoseWork) {
       this._askingToLeave = true;
       window.addEventListener("keydown", this._onQuestionKeydown, true);
-      const discard = await this.dialog.deleteConfirm({
-        message: i18n("post.cancel_composer.confirm_edit"),
-        confirmButtonLabel: "post.cancel_composer.discard_edit",
-      });
+      const discard = await this._askToDiscard();
       window.removeEventListener("keydown", this._onQuestionKeydown, true);
       this._askingToLeave = false;
       if (!discard || this._destroyed) {
@@ -4380,6 +4394,31 @@ export default class NpnCritiqueReplyModal extends Component {
       this._flushDraftBestEffort();
     }
     return true;
+  }
+
+  // There is one dialog for the whole site, and another message can take it
+  // over. The question then never gets its answer, so that counts as staying.
+  async _askToDiscard() {
+    let replaced;
+    try {
+      return await new Promise((resolve) => {
+        this.dialog
+          .deleteConfirm({
+            message: i18n("post.cancel_composer.confirm_edit"),
+            confirmButtonLabel: "post.cancel_composer.discard_edit",
+            class: LEAVE_QUESTION_CLASS,
+          })
+          .then(resolve);
+        replaced = () => {
+          if (this.dialog.show && this.dialog.class !== LEAVE_QUESTION_CLASS) {
+            resolve(false);
+          }
+        };
+        addObserver(this.dialog, "class", replaced);
+      });
+    } finally {
+      removeObserver(this.dialog, "class", replaced);
+    }
   }
 
   // DModal cancels every key pressed outside it, so the question on top
@@ -4426,13 +4465,22 @@ export default class NpnCritiqueReplyModal extends Component {
 
   // The browser has already moved to the other address when the router
   // hears of it. Staying means returning to this page's own history entry,
-  // or the next press of Back would skip a page.
+  // or the next press of Back would skip a page. Forward, and a jump from
+  // the browser's history list, arrive here too. A browser that doesn't
+  // tell its place in the history is taken to have gone one page back.
   _undoBack() {
+    const steps =
+      this._historyIndex === undefined
+        ? 1
+        : this._historyIndex - window.navigation.currentEntry.index;
+    if (steps === 0) {
+      return;
+    }
     this._undoingBack = true;
     window.addEventListener("popstate", () => (this._undoingBack = false), {
       once: true,
     });
-    window.history.forward();
+    window.history.go(steps);
   }
 
   // Only one modal shows at a time: opening another one (Share, a flag, a
@@ -5599,7 +5647,7 @@ export default class NpnCritiqueReplyModal extends Component {
         this._closeProcessingExampleMenu();
       };
       document.addEventListener(
-        "mousedown",
+        "pointerup",
         this._processingExampleMenuOutsideHandler,
         true
       );
@@ -5610,7 +5658,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this.processingExampleMenuOpen = false;
     if (this._processingExampleMenuOutsideHandler) {
       document.removeEventListener(
-        "mousedown",
+        "pointerup",
         this._processingExampleMenuOutsideHandler,
         true
       );
@@ -5982,6 +6030,8 @@ export default class NpnCritiqueReplyModal extends Component {
   // RAF so the click that opened the menu doesn't immediately
   // re-close it. Opening one transform menu auto-closes the other
   // so only a single popover ever floats above the toolbar.
+  // `pointerup`, because a tap on the photograph with a tool chosen
+  // sends no mouse events. A scroll sends none, and keeps the menu.
   @action
   toggleRotateMenu() {
     if (this._rotateMenuOpen) {
@@ -6018,7 +6068,7 @@ export default class NpnCritiqueReplyModal extends Component {
         this._closeRotateMenu();
       };
       document.addEventListener(
-        "mousedown",
+        "pointerup",
         this._rotateMenuOutsideHandler,
         true
       );
@@ -6030,7 +6080,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this._detachTransformMenuReposition();
     if (this._rotateMenuOutsideHandler) {
       document.removeEventListener(
-        "mousedown",
+        "pointerup",
         this._rotateMenuOutsideHandler,
         true
       );
@@ -6087,7 +6137,7 @@ export default class NpnCritiqueReplyModal extends Component {
         this._closeFlipMenu();
       };
       document.addEventListener(
-        "mousedown",
+        "pointerup",
         this._flipMenuOutsideHandler,
         true
       );
@@ -6099,7 +6149,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this._detachTransformMenuReposition();
     if (this._flipMenuOutsideHandler) {
       document.removeEventListener(
-        "mousedown",
+        "pointerup",
         this._flipMenuOutsideHandler,
         true
       );
@@ -11370,6 +11420,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 @crop={{this.crop}}
                 @visualMode={{this.visualMode}}
                 @pointerRecording={{this._voicePointerCapture}}
+                @menuOpen={{or this._rotateMenuOpen this._flipMenuOpen}}
                 @areaShapeMode={{this.areaShapeMode}}
                 @eyePathInteractionMode={{this.eyePathInteractionMode}}
                 @selectedNumber={{this.selectedPinNumber}}

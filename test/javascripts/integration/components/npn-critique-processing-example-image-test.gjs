@@ -16,7 +16,8 @@ import NpnCritiqueReplyModal from "discourse/plugins/discourse-npn-critique-repl
 import NpnCritiqueProcessingExampleImage from "discourse/plugins/discourse-npn-critique-reply/discourse/components/npn-critique-processing-example-image";
 
 const WORKSPACE = ".npn-critique-reply-modal";
-const EXAMPLE = `${WORKSPACE}__processing-example-large-img`;
+const EXAMPLE_BOX = `${WORKSPACE}__processing-example-large`;
+const EXAMPLE = `${EXAMPLE_BOX}-img`;
 const PHOTOGRAPH = ".npn-critique-image-reference__img";
 const LARGE_VIEW = ".pswp";
 
@@ -83,7 +84,7 @@ module(
           model: { topic: TOPIC, metadata: METADATA, editingPost: POST },
         });
       await settled();
-      await waitFor(`${EXAMPLE}.is-enlargeable`);
+      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`);
 
       await click(EXAMPLE);
       assert.strictEqual(await openedImage(), EXAMPLE_URL);
@@ -91,6 +92,14 @@ module(
       await close();
       assert.dom(WORKSPACE).exists("Escape closes only the large view");
       assert.dom(EXAMPLE).isFocused("focus returns to the example");
+
+      await click(EXAMPLE_BOX);
+      assert.strictEqual(
+        await openedImage(),
+        EXAMPLE_URL,
+        "so does the empty space beside it"
+      );
+      await close();
 
       const [photograph] = document.querySelectorAll(
         `${WORKSPACE}__large-image-view button`
@@ -116,7 +125,7 @@ module(
           />
         </template>
       );
-      await waitFor(`${EXAMPLE}.is-enlargeable`);
+      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`);
 
       assert.dom(EXAMPLE).hasAttribute("role", "button");
       assert.dom(EXAMPLE).hasAttribute("tabindex", "0");
@@ -133,6 +142,7 @@ module(
       recording.value = {};
       await settled();
       await click(EXAMPLE);
+      await click(EXAMPLE_BOX);
 
       assert.dom(EXAMPLE).doesNotHaveAttribute("role");
       assert.dom(LARGE_VIEW, document.body).doesNotExist();

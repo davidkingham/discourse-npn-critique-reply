@@ -1523,5 +1523,6 @@ export function uploadVisualNotesBlob(blob, filename) {
     data: formData,
     processData: false,
     contentType: false,
+    ignoreUnsent: false,
   });
 }

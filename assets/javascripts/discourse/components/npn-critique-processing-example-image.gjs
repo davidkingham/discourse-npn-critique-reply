@@ -47,6 +47,14 @@ export default class NpnCritiqueProcessingExampleImage extends Component {
     }
   }
 
+  // The empty space beside the example, inside the same box.
+  @action
+  enlargeFromBeside(event) {
+    if (event.target === event.currentTarget) {
+      this.enlarge();
+    }
+  }
+
   @action
   enlargeOnKey(event) {
     if (this.canEnlarge && (event.key === "Enter" || event.key === " ")) {
@@ -56,12 +64,15 @@ export default class NpnCritiqueProcessingExampleImage extends Component {
   }
 
   <template>
-    <div class="npn-critique-reply-modal__processing-example-large">
+    <div
+      class="npn-critique-reply-modal__processing-example-large
+        {{if this.canEnlarge 'is-enlargeable'}}"
+      {{on "click" this.enlargeFromBeside}}
+    >
       <img
         alt={{@alt}}
         aria-label={{if this.canEnlarge this.enlargeLabel}}
-        class="npn-critique-reply-modal__processing-example-large-img
-          {{if this.canEnlarge 'is-enlargeable'}}"
+        class="npn-critique-reply-modal__processing-example-large-img"
         role={{if this.canEnlarge "button"}}
         src={{@imageUrl}}
         tabindex={{if this.canEnlarge "0"}}

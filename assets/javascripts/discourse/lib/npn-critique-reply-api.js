@@ -4,6 +4,10 @@ import { ajax } from "discourse/lib/ajax";
 // helper handles CSRF, JSON serialization, and X-CSRF-Token automatically,
 // so this file is mostly here to give callers a typed boundary and a
 // single place to update if the URL ever changes.
+//
+// `ignoreUnsent: false`, here and on the plugin's other saves and uploads:
+// otherwise the helper never settles when the connection drops, and the
+// workspace waits for the answer with its text locked.
 
 /**
  * Create a normal Discourse reply on the given topic.
@@ -56,6 +60,7 @@ export function postCritique(
     contentType: "application/json",
     processData: false,
     dataType: "json",
+    ignoreUnsent: false,
   });
 }
 
@@ -109,5 +114,6 @@ export function updateCritique(
     contentType: "application/json",
     processData: false,
     dataType: "json",
+    ignoreUnsent: false,
   });
 }
