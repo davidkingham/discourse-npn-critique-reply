@@ -21,6 +21,9 @@ const WORKSPACE = ".npn-critique-reply-modal";
 const TEXT = `${WORKSPACE} textarea`;
 const POST = `${WORKSPACE}__post`;
 const ERROR = `${WORKSPACE}__inline-message.--error`;
+const LAYOUT = `${WORKSPACE}__layout`;
+const NOTICE = `${WORKSPACE}__draft-notice`;
+const TRY_AGAIN = `${WORKSPACE}__load-work`;
 const WITHOUT_VISUAL_NOTES = `${WORKSPACE}__fallback-action`;
 const PHOTOGRAPHS = `${WORKSPACE}__image-picker button`;
 const RECORDER = ".npn-critique-voice-recorder";
@@ -214,6 +217,62 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     await click(YES);
     assert.strictEqual(this.saved.length, 1);
     assert.strictEqual(this.saved[0].visual_notes, null);
+  });
+
+  test("an older critique can't be edited before its text is there", async function (assert) {
+    let online = false;
+    pretender.get("/posts/3.json", () =>
+      online ? response({ raw: "The reeds glow." }) : serverError()
+    );
+    await this.open({ editingPost: { id: 3 } });
+    assert.dom(NOTICE).exists("the critic is told");
+    assert.dom(LAYOUT).hasAttribute("inert");
+    assert.dom(POST).isDisabled();
+    assert
+      .dom(`${NOTICE} button`)
+      .exists({ count: 1 }, "a posted critique has no fresh start");
+
+    await click(TRY_AGAIN);
+    assert.dom(NOTICE).exists("still no connection");
+
+    online = true;
+    await click(TRY_AGAIN);
+    assert.dom(NOTICE).doesNotExist();
+    assert.dom(LAYOUT).doesNotHaveAttribute("inert");
+    assert.dom(TEXT).hasValue("The reeds glow.").isFocused();
+
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(POST);
+    assert.strictEqual(this.saved.length, 1);
+    assert.true(this.saved[0].raw.endsWith("The reeds glow softly."));
+  });
+
+  test("an edit doesn't take off a voice note it couldn't load", async function (assert) {
+    let online = false;
+    pretender.get("/posts/3.json", () =>
+      online
+        ? response({ raw: "The reeds glow.\n\n![Voice|audio](/uploads/take.webm)" })
+        : serverError()
+    );
+    await this.open({
+      editingPost: {
+        id: 3,
+        npn_visual_notes: {
+          schema_version: 2,
+          overall_critique_text: "The reeds glow.",
+        },
+      },
+    });
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(POST);
+    assert.dom(ERROR).exists();
+    assert.deepEqual(this.saved, []);
+
+    online = true;
+    await click(POST);
+    assert.strictEqual(this.saved.length, 1);
+    assert.true(this.saved[0].raw.includes("The reeds glow softly."));
+    assert.true(this.saved[0].raw.includes("|audio](/uploads/take.webm)"));
   });
 
   test("the chosen version stays chosen while another photograph is shown", async function (assert) {

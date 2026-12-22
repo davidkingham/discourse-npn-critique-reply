@@ -65,6 +65,22 @@ export function postCritique(
 }
 
 /**
+ * The text of a posted critique, for editing it. Throws when it doesn't
+ * come: an editor opened without it would replace the critique with
+ * whatever is written next.
+ *
+ * @param {number} postId
+ * @returns {Promise<string>}
+ */
+export async function loadPostRaw(postId) {
+  const post = await ajax(`/posts/${postId}.json`, { ignoreUnsent: false });
+  if (!post?.raw) {
+    throw new Error("The post came without its text");
+  }
+  return post.raw;
+}
+
+/**
  * Update a previously-posted critique reply. Server replaces both
  * the post's raw markdown (via PostRevisor) and the saved
  * npn_visual_notes payload. Same shape as postCritique but with one

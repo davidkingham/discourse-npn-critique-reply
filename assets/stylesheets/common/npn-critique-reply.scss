@@ -2625,10 +2625,6 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     &:empty {
       min-height: 1em;
     }
-    &--loading {
-      // Usually over before anyone needs to read it.
-      animation: npn-draft-loading 0s 0.6s both;
-    }
     &--saving {
       color: var(--primary-medium);
     }
@@ -2662,14 +2658,49 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
       background: var(--highlight-low);
     }
     &--load-failed {
+      flex-shrink: 0;
+      margin: 0;
+      padding: 0.5em 1.5rem;
+      border-radius: 0;
       background: var(--danger-low);
-      font-size: var(--font-0);
       p {
         margin: 0 0 0.5em;
       }
-      ~ .npn-critique-reply-modal__layout {
-        opacity: 0.5;
+      @media (min-width: 721px) {
+        font-size: var(--font-0);
       }
+    }
+  }
+
+  // Says that the saved work is on its way. It lies across the line under the
+  // header and takes no room: nothing may move under someone who is writing.
+  &__loading {
+    position: relative;
+    z-index: 3;
+    height: 0;
+    text-align: center;
+    pointer-events: none;
+
+    > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
+      padding: 0.25em 1em;
+      border-radius: 2em;
+      font-size: var(--font-down-1);
+      background: var(--secondary);
+      color: var(--primary);
+      box-shadow: var(--shadow-dropdown);
+      transform: translateY(-50%);
+    }
+  }
+
+  // What can't be used before then.
+  &__layout.--waiting {
+    // The left pane has no box of its own on a phone, so its children fade.
+    &[inert],
+    &:not([inert]) [inert] > * {
+      opacity: 0.5;
     }
   }
 
@@ -4742,12 +4773,6 @@ html.modal-open .fk-d-menu[data-identifier="usercard"] {
     margin: 0.4rem 0 0;
     font-size: var(--font-down-1);
     color: var(--danger);
-  }
-}
-
-@keyframes npn-draft-loading {
-  from {
-    visibility: hidden;
   }
 }
 

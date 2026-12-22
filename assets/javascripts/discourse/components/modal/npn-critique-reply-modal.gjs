@@ -7,7 +7,7 @@ import { addObserver, removeObserver } from "@ember/object/observers";
 import { getOwner } from "@ember/owner";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import willDestroy from "@ember/render-modifiers/modifiers/will-destroy";
-import { next } from "@ember/runloop";
+import { next, schedule } from "@ember/runloop";
 import { service } from "@ember/service";
 import { htmlSafe } from "@ember/template";
 import { resolveAllShortUrls } from "pretty-text/upload-short-url";
@@ -60,6 +60,7 @@ import {
   recentPluginErrors,
 } from "../../lib/npn-critique-reply-error-bus";
 import {
+  loadPostRaw,
   postCritique as postCritiqueRequest,
   updateCritique as updateCritiqueRequest,
 } from "../../lib/npn-critique-reply-api";
@@ -161,8 +162,10 @@ const WRITING_CONTEXT_IMAGE = "image";
 const QUESTION_CLASS = "npn-critique-leave-question";
 // How long closing waits for the draft to save before it asks.
 const LEAVE_SAVE_MS = 5000;
-// How long opening waits for the saved draft before it offers a way on.
-const DRAFT_LOAD_MS = 5000;
+// How long loading the saved work may take before the workspace says that it's
+// loading, and before it offers a way on.
+const LOAD_SLOW_MS = 600;
+const LOAD_MS = 5000;
 
 const PROJECT_VIEW_WALL = "wall";
 const PROJECT_VIEW_FOCUS = "focus";
@@ -938,13 +941,6 @@ export default class NpnCritiqueReplyModal extends Component {
   //                            draft for this modal session (used to
   //                            decide whether to show the Discard
   //                            action — nothing to discard otherwise).
-  //   draftPending           — true until the saved draft has arrived or
-  //                            the critic starts without it. Until then
-  //                            the workspace takes no input and has no
-  //                            autosaver, so the draft can't be saved over
-  //                            unseen, and can't replace newer words.
-  //   draftLoadFailed        — true while the critic has to choose between
-  //                            trying again and starting fresh.
   //   draftRestoreNotice     — null | "restored" | "image_version_missing"
   //                            | { kind: "image_version_outdated", label }
   //   _restoringDraft        — internal flag set during initial state
@@ -953,17 +949,30 @@ export default class NpnCritiqueReplyModal extends Component {
   //                            we just received.
   @tracked draftStatus = DRAFT_STATUS.IDLE;
   @tracked draftHasSaved = false;
-  @tracked draftPending = false;
-  @tracked draftLoadFailed = false;
   @tracked draftRestoreNotice = null;
   // True while Minimize is awaiting its forced draft flush — drives the
   // button's disabled + "Saving…" state so the critic can't double-fire.
   @tracked _minimizing = false;
   _autosaver = null;
-  _draftAttempt = 0;
-  // Quotes sent here from the topic before the draft arrived.
-  _waitingQuotes = [];
   _restoringDraft = false;
+
+  // Loading the saved work: the draft of a new critique, or the text of a
+  // posted one that the page doesn't have (see _loadWork).
+  //   workPending    — true until it has arrived, or the critic starts
+  //                    without the draft. Until then nothing is posted and
+  //                    there is no autosaver, so it can't be written over
+  //                    unseen. A new critique can be written meanwhile: the
+  //                    draft goes in front of it. A posted one is locked.
+  //   workLoading    — a request is on its way.
+  //   workLoadSlow   — it takes long enough to say so.
+  //   workLoadFailed — the critic can try again, or start without the draft.
+  //   _workSettled   — resolves once the request is answered or given up on.
+  @tracked workPending = false;
+  @tracked workLoading = false;
+  @tracked workLoadSlow = false;
+  @tracked workLoadFailed = false;
+  _workSettled = null;
+  _workAttempt = 0;
 
   // Leaving with unsaved work (see confirmLeave):
   //   _savedWork     — the critique as it stood when it was opened, or as
@@ -1827,16 +1836,19 @@ export default class NpnCritiqueReplyModal extends Component {
       // in-progress concept and don't apply when reopening a
       // posted reply.
       this._initializeFromPost();
-    } else {
+    } else if (this.draftsEnabled && this.topic?.id) {
       // New-critique flow: async, so the modal renders an empty
       // workspace first and fills it in once the saved draft arrives (or
       // stays empty if there's no draft).
-      this._loadDraft();
+      this._loadWork();
     }
 
     // After `_restoreVoiceNoteFromPost`, which yields once for the same
     // reason: no tracked state may be read in this first render frame.
-    Promise.resolve().then(() => this._rememberSavedWork());
+    Promise.resolve().then(() => {
+      this._rememberSavedWork();
+      this._maybeInsertInitialQuote();
+    });
   }
 
   // Insert a quote handed in via `model.initialQuote` (the post-selection
@@ -1844,21 +1856,16 @@ export default class NpnCritiqueReplyModal extends Component {
   // they land in the Overall Critique.
   //
   // Append through the TRACKED field (`_appendToActiveText`), not the
-  // DOM-based `_insertQuoteMarkdown`. This runs in a microtask right after
-  // `_restoreDraft` set `overallCritiqueText`, before Glimmer flushes the
-  // render — so the textarea's DOM `value` is still stale. A DOM insert
-  // there would read the empty textarea and its synthetic `input` event
-  // would overwrite the just-restored draft (clobbering an earlier quote
-  // when you Copy-to-Critique a second time). Appending to the tracked
-  // field is render-timing-independent, so multiple quotes accumulate.
+  // DOM-based `_insertQuoteMarkdown`: this runs before the editor is
+  // there. A saved draft that arrives later goes in front of it, like in
+  // front of anything else written meanwhile, so multiple quotes accumulate.
   _maybeInsertInitialQuote() {
     if (this._destroyed) {
       return;
     }
     // `initialText` is a reply moved over from the native composer (the
     // "Use critique tools" button, npn-composer-open-workspace.gjs). Same
-    // treatment as a quote: it joins the Overall Critique, after anything
-    // a restored draft already holds.
+    // treatment as a quote: it joins the Overall Critique.
     const quote =
       this.args.model?.initialQuote || this.args.model?.initialText;
     if (!quote) {
@@ -1993,10 +2000,6 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   insertExternalQuote(markdown) {
     if (this._destroyed || !markdown) {
-      return;
-    }
-    if (this.draftPending) {
-      this._waitingQuotes.push(markdown);
       return;
     }
     this.activeWritingContext = WRITING_CONTEXT_OVERALL;
@@ -3134,6 +3137,10 @@ export default class NpnCritiqueReplyModal extends Component {
     );
   }
 
+  // True while the edited critique's text, which may hold a voice note, isn't
+  // here.
+  _voiceNoteUnknown = false;
+
   // Edit mode: carry a previously posted voice note over. Prefer the
   // stored `npn_voice_note` payload (it has the pointer timeline); fall
   // back to finding the audio embed in the reply's markdown — fetching
@@ -3144,22 +3151,31 @@ export default class NpnCritiqueReplyModal extends Component {
     // in that frame — Glimmer asserts on a read-then-write there (and
     // `_recordError` reads enough state to trip the same assertion).
     await Promise.resolve();
-    try {
-      const stored = voiceNoteFromPayload(post.npn_voice_note);
-      if (stored) {
+    const stored = voiceNoteFromPayload(post.npn_voice_note);
+    if (stored) {
+      this._restoreSavedWork(() => {
         this.voiceNote = stored;
-        return;
-      }
-      const raw =
-        post.raw ?? (await ajax(`/posts/${post.id}.json`))?.raw ?? "";
-      if (this._destroyed || this.voiceNote) {
-        return;
-      }
+      });
+      return;
+    }
+    try {
+      await this._findVoiceNoteInPost(post);
+    } catch (e) {
+      this._recordError("voice_note_restore", e, null, "warn");
+    }
+  }
+
+  async _findVoiceNoteInPost(post) {
+    this._voiceNoteUnknown = true;
+    const raw = post.raw ?? (await loadPostRaw(post.id));
+    if (this._destroyed) {
+      return;
+    }
+    this._voiceNoteUnknown = false;
+    if (!this.voiceNote) {
       this._restoreSavedWork(() => {
         this.voiceNote = parseVoiceNoteFromRaw(raw);
       });
-    } catch (e) {
-      this._recordError("voice_note_restore", e, null, "warn");
     }
   }
 
@@ -4390,10 +4406,6 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._voiceBusy) {
       return true;
     }
-    if (this.draftPending) {
-      // A reply moved over from the composer is kept nowhere else.
-      return !!this.args.model?.initialText;
-    }
     if (this.draftsEnabled && !this.hasMeaningfulDraftContent) {
       return false;
     }
@@ -4422,7 +4434,7 @@ export default class NpnCritiqueReplyModal extends Component {
         return false;
       }
       if (this.wouldLoseWork) {
-        const draftFailed = this._autosaver && !this._voiceBusy;
+        const draftFailed = this.draftsEnabled && !this._voiceBusy;
         const discard = await this._ask({
           message: i18n("post.cancel_composer.confirm_edit"),
           confirmButtonLabel: "post.cancel_composer.discard_edit",
@@ -4449,15 +4461,21 @@ export default class NpnCritiqueReplyModal extends Component {
   // Gives up after a while: a connection that hangs must not hold the
   // workspace open without a word.
   async _saveDraftBeforeLeaving() {
-    if (!this._autosaver) {
+    if (!this.draftsEnabled) {
       return;
     }
     let timer;
     await Promise.race([
-      this._autosaver.flush(),
+      this._saveDraft(),
       new Promise((resolve) => (timer = setTimeout(resolve, LEAVE_SAVE_MS))),
     ]);
     clearTimeout(timer);
+  }
+
+  // Words written before the saved draft arrived can only be saved with it.
+  async _saveDraft() {
+    await this._workSettled;
+    await this._autosaver?.flush();
   }
 
   // Asks on top of the workspace, and resolves true for the red button.
@@ -4618,7 +4636,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     // The save below keeps everything but a take.
     if (
-      (this._voiceBusy || !this._autosaver) &&
+      (this._voiceBusy || !this.draftsEnabled) &&
       this.wouldLoseWork &&
       !(await this.confirmLeave())
     ) {
@@ -4630,27 +4648,35 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     // Without server drafts there's nothing for the dock to resume from,
     // so fall back to a normal close.
-    if (!this._autosaver) {
+    if (!this.draftsEnabled) {
       this.args.closeModal?.();
       return;
     }
 
-    this._minimizing = true;
     this.errorMessage = null;
-    try {
-      await this._autosaver.flush();
-    } catch (_e) {
-      // flush() resolves even on failure (status is reported via
-      // _onDraftSaveStatus); guard anyway.
+    // Before the saved draft has arrived, there is nothing to save unless
+    // the critic wrote something. Resuming looks for the draft again.
+    if (!this.workPending || this.wouldLoseWork) {
+      this._minimizing = true;
+      try {
+        await this._saveDraft();
+      } catch (_e) {
+        // flush() resolves even on failure (status is reported via
+        // _onDraftSaveStatus); guard anyway.
+      }
+      if (this._destroyed) {
+        return;
+      }
+      this._minimizing = false;
     }
-    if (this._destroyed) {
-      return;
-    }
-    this._minimizing = false;
 
-    if (this.draftStatus === DRAFT_STATUS.ERROR) {
+    if (
+      this.draftStatus === DRAFT_STATUS.ERROR ||
+      (this.workPending && this.wouldLoseWork)
+    ) {
       // Save failed — do NOT minimize (no false "saved"). Surface the
       // error inline; the critic can retry Minimize or close manually.
+      this._bringMessageIntoView();
       this.errorMessage = i18n(
         "npn_critique_reply.modal.minimize.save_failed"
       );
@@ -9344,8 +9370,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
   async _doPostCritique({ skipVisualNotes }) {
     // The button is off only after the next render, and a double click is
-    // faster.
-    if (this.isPosting) {
+    // faster. And nothing may go out in place of work that isn't here yet.
+    if (this.isPosting || this.workPending) {
       return;
     }
     this.isPosting = true;
@@ -9398,6 +9424,10 @@ export default class NpnCritiqueReplyModal extends Component {
     }
 
     try {
+      if (this._voiceNoteUnknown) {
+        // The update would take a recording we don't know about off the post.
+        await this._findVoiceNoteInPost(this.editingPost);
+      }
       const { raw, visualBlocks } = await this._prepareReplyText({
         skipVisualNotes,
       });
@@ -10092,8 +10122,6 @@ export default class NpnCritiqueReplyModal extends Component {
 
   get draftStatusLabel() {
     switch (this.draftStatus) {
-      case DRAFT_STATUS.LOADING:
-        return i18n("npn_critique_reply.modal.drafts.status_loading");
       case DRAFT_STATUS.SAVING:
         return i18n("npn_critique_reply.modal.drafts.status_saving");
       case DRAFT_STATUS.SAVED:
@@ -10127,92 +10155,104 @@ export default class NpnCritiqueReplyModal extends Component {
       : null;
   }
 
-  get draftLoading() {
-    return this.draftStatus === DRAFT_STATUS.LOADING;
-  }
-
-  // Fetches the saved draft and restores it. If that fails or takes too
-  // long, the critic can try again or start fresh, and an answer that comes
-  // late still counts until they do.
+  // Loads the saved work and restores it. If that fails or takes too long,
+  // the critic can try again, or start a new critique without its draft. An
+  // answer that comes late still counts until they do.
   @action
-  async _loadDraft() {
-    const topicId = this.topic?.id;
-    if (!this.draftsEnabled || !topicId) {
-      // Yields once: the constructor's render frame can't read what the
-      // quote changes.
-      await null;
-      this._maybeInsertInitialQuote();
-      return;
-    }
-
-    const attempt = ++this._draftAttempt;
-    const isCurrent = () => !this._destroyed && attempt === this._draftAttempt;
-    const offerChoice = () => {
+  async _loadWork() {
+    const attempt = ++this._workAttempt;
+    const isCurrent = () => !this._destroyed && attempt === this._workAttempt;
+    let settle;
+    this._workSettled = new Promise((resolve) => (settle = resolve));
+    const giveUp = () => {
       if (isCurrent()) {
-        this.draftStatus = DRAFT_STATUS.IDLE;
-        this.draftLoadFailed = true;
+        this.workLoading = false;
+        this.workLoadFailed = true;
       }
+      settle();
     };
 
-    this.draftPending = true;
-    this.draftStatus = DRAFT_STATUS.LOADING;
-    const timer = setTimeout(offerChoice, DRAFT_LOAD_MS);
+    this.workPending = true;
+    this.workLoading = true;
+    const slowTimer = setTimeout(
+      () => isCurrent() && (this.workLoadSlow = true),
+      LOAD_SLOW_MS
+    );
+    const timer = setTimeout(giveUp, LOAD_MS);
     try {
-      const draft = await loadServerDraft(topicId);
+      const work = this.isEditing
+        ? await loadPostRaw(this.editingPost.id)
+        : await loadServerDraft(this.topic.id);
       if (!isCurrent()) {
         return;
       }
-      if (draft) {
-        this._restoreSavedWork(() => this._restoreDraft(draft));
+      if (this.isEditing) {
+        this._restoreSavedWork(() => this._restorePostRaw(work));
+      } else if (work) {
+        this._restoreSavedWork(() => this._restoreDraft(work));
         this.draftHasSaved = true;
       }
       this._startWriting();
     } catch (e) {
-      offerChoice();
-      this._recordError("draft_restore", e, { topicId }, "warn");
+      giveUp();
+      this._recordError(
+        this.isEditing ? "edit_load_post_raw" : "draft_restore",
+        e,
+        { topicId: this.topic?.id, postId: this.editingPost?.id },
+        "warn"
+      );
     } finally {
+      clearTimeout(slowTimer);
       clearTimeout(timer);
+      settle();
     }
   }
 
-  // The critic may have scrolled down while the draft was on its way.
-  @action
-  scrollToNotice(element) {
-    element.scrollIntoView({ block: "nearest" });
+  get workLoadMessage() {
+    return this.isEditing
+      ? i18n("npn_critique_reply.modal.loading.critique")
+      : i18n("npn_critique_reply.modal.loading.draft");
+  }
+
+  get workLoadFailedMessage() {
+    return this.isEditing
+      ? i18n("npn_critique_reply.modal.loading.critique_failed")
+      : i18n("npn_critique_reply.modal.loading.draft_failed");
   }
 
   // The old draft stays on the server until the first save replaces it.
   @action
   startFresh() {
-    this._draftAttempt++;
+    this._workAttempt++;
     this._startWriting();
   }
 
   _startWriting() {
-    const answered = this.draftLoadFailed;
-    this._autosaver = new DraftAutosaver({
-      topicId: this.topic.id,
-      onStatus: (status, _error, payload) =>
-        this._onDraftSaveStatus(status, payload),
-      buildPayload: () => this._buildDraftPayload(),
-    });
-    this.draftPending = false;
-    this.draftLoadFailed = false;
-    this.draftStatus = DRAFT_STATUS.IDLE;
+    // A press on a button took the focus, or the editor was locked for long
+    // enough that a press on it went nowhere.
+    const takeFocus =
+      this.workLoadFailed || (this.isEditing && this.workLoadSlow);
+    this.workPending = false;
+    this.workLoading = false;
+    this.workLoadSlow = false;
+    this.workLoadFailed = false;
 
-    // Once the workspace takes focus again.
-    next(() => {
-      if (this._destroyed) {
-        return;
+    if (this.draftsEnabled) {
+      this._autosaver = new DraftAutosaver({
+        topicId: this.topic.id,
+        onStatus: (status, _error, payload) =>
+          this._onDraftSaveStatus(status, payload),
+        buildPayload: () => this._buildDraftPayload(),
+      });
+      if (this.wouldLoseWork) {
+        this._autosaver.schedule();
       }
-      if (answered) {
-        this._focusWritingSurface();
-      }
-      this._maybeInsertInitialQuote();
-      this._waitingQuotes
-        .splice(0)
-        .forEach((quote) => this.insertExternalQuote(quote));
-    });
+    }
+
+    if (takeFocus) {
+      // Once the editor takes focus again.
+      next(() => !this._destroyed && this._focusWritingSurface());
+    }
   }
 
   _onDraftSaveStatus(status, payload) {
@@ -10445,8 +10485,8 @@ export default class NpnCritiqueReplyModal extends Component {
   //   • If `post.raw` is already populated (immediately after
   //     creating the post in the same session, or after the user
   //     hits the standard composer Edit), we use it directly.
-  //   • Otherwise we kick off an async fetch of /posts/:id.json
-  //     and patch `this.overallCritiqueText` once it arrives (legacy
+  //   • Otherwise `_loadWork` fetches it, and the workspace stays
+  //     locked until `this.overallCritiqueText` has it (legacy
   //     posts only; v2 posts restore text structurally from the
   //     payload). This is the page-refresh case — without the fetch the
   //     textarea would open empty even though the post body is
@@ -10457,7 +10497,6 @@ export default class NpnCritiqueReplyModal extends Component {
       return;
     }
     const payload = post.npn_visual_notes;
-    this._restoreVoiceNoteFromPost(post);
     // Posts written under the v2 schema store overall critique + per-
     // image notes structurally in the payload, so we restore them
     // directly and never re-parse the prose body (which can't reliably
@@ -10472,16 +10511,11 @@ export default class NpnCritiqueReplyModal extends Component {
         typeof payload.overall_critique_text === "string"
           ? payload.overall_critique_text
           : "";
+      this._restoreVoiceNoteFromPost(post);
     } else if (post.raw) {
-      this.overallCritiqueText = this._parseCritiqueTextFromRaw(post.raw);
+      this._restorePostRaw(post.raw);
     } else {
-      // Fire-and-forget. Modal renders with an empty textarea for
-      // the brief window between open and the fetch resolving;
-      // typical RTT < 200ms so the user just sees the text
-      // populate. If the fetch fails we leave the textarea empty
-      // (the user can retype or close); we don't want to throw a
-      // modal-level error for a request that may succeed on retry.
-      this._loadPostRawForEdit(post);
+      this._loadWork();
     }
 
     if (payload) {
@@ -10564,44 +10598,11 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  // Async helper: fetch the post's raw markdown over the network
-  // when it wasn't present on the post model (the page-refresh
-  // edit case). On success, patch the post model and the OVERALL
-  // critique text so the textarea fills in. Only reached for legacy
-  // (v1 / no payload) posts — v2 posts restore text structurally and
-  // never need the raw body. Guards against teardown via `_destroyed`.
-  async _loadPostRawForEdit(post) {
-    try {
-      const json = await ajax(`/posts/${post.id}.json`);
-      if (this._destroyed) {
-        return;
-      }
-      // Patch the in-memory post model so subsequent reads (and the
-      // hand-edited-body fallback path in _parseCritiqueTextFromRaw)
-      // see the freshly-loaded raw.
-      if (json?.raw) {
-        post.raw = json.raw;
-      }
-      const text = this._parseCritiqueTextFromRaw(json?.raw ?? "");
-      // Only adopt the fetched text if the user hasn't started
-      // typing while the request was in flight. Typing during the
-      // 100-200ms RTT is unlikely but real on slow connections.
-      if (!this.overallCritiqueText) {
-        this._restoreSavedWork(() => {
-          this.overallCritiqueText = text;
-        });
-      }
-    } catch (e) {
-      // Soft failure — leave the textarea empty. We deliberately
-      // don't throw a modal banner because the user can still type
-      // new content.
-      this._recordError(
-        "edit_load_post_raw",
-        e,
-        { postId: post.id },
-        "warn"
-      );
-    }
+  // The post model gets the text too, so that the next edit has it.
+  _restorePostRaw(raw) {
+    this.editingPost.raw = raw;
+    this.overallCritiqueText = this._parseCritiqueTextFromRaw(raw);
+    this._restoreVoiceNoteFromPost(this.editingPost);
   }
 
   // Helper for `_initializeFromPost`. Strips the heading + image
@@ -10662,11 +10663,15 @@ export default class NpnCritiqueReplyModal extends Component {
       // `critique_text` so a v1 draft restores its body into the
       // overall context rather than losing it. Image notes are
       // restored alongside annotations below.
-      this.overallCritiqueText =
-        draft.overall_critique_text ?? draft.critique_text ?? "";
-      // Restore the last-active writing context (defaults to overall).
+      const wroteMeanwhile = !!this.overallCritiqueText.trim();
+      this._restoreOverallText(
+        draft.overall_critique_text ?? draft.critique_text ?? ""
+      );
+      // Restore the last-active writing context (defaults to overall),
+      // but leave a critic who is writing where they are.
       this.activeWritingContext =
-        draft.active_writing_context === WRITING_CONTEXT_IMAGE
+        draft.active_writing_context === WRITING_CONTEXT_IMAGE &&
+        !wroteMeanwhile
           ? WRITING_CONTEXT_IMAGE
           : WRITING_CONTEXT_OVERALL;
 
@@ -10827,6 +10832,61 @@ export default class NpnCritiqueReplyModal extends Component {
       // the didUpdate hook sees one stable signature this render.
       queueMicrotask(() => {
         this._restoringDraft = false;
+      });
+    }
+  }
+
+  // Puts the draft's text in front of what the critic wrote while it was on
+  // its way, and leaves their caret where it is.
+  _restoreOverallText(text) {
+    const written = this.overallCritiqueText;
+    if (!written.trim()) {
+      this.overallCritiqueText = text;
+      return;
+    }
+    if (!text.trim()) {
+      return;
+    }
+
+    // In place, if the rich editor already shows what was written. Undo must
+    // not take the draft away again. With `addToHistory` on the insert itself
+    // the editor wouldn't tell us about the change, so it goes in as something
+    // that follows from a transaction with it.
+    const tm = this.#textManipulation;
+    const doc =
+      tm?.view &&
+      tm.value.trim() === written.trim() &&
+      tm.tryConvertFromMarkdown(text);
+    if (doc) {
+      const { tr } = tm.view.state;
+      tm.view.dispatch(
+        tr
+          .insert(0, doc.content)
+          .setMeta(
+            "appendedTransaction",
+            tm.view.state.tr.setMeta("addToHistory", false)
+          )
+      );
+      if (this.overallCritiqueText !== written) {
+        return;
+      }
+    }
+
+    const textarea = document.activeElement?.matches?.(
+      ".npn-critique-reply-modal textarea"
+    )
+      ? document.activeElement
+      : null;
+    const [fromStart, fromEnd] = textarea
+      ? [textarea.selectionStart, textarea.selectionEnd].map(
+          (caret) => textarea.value.length - caret
+        )
+      : [];
+    this.overallCritiqueText = `${text.trimEnd()}\n\n${written}`;
+    if (textarea) {
+      schedule("afterRender", () => {
+        const { length } = textarea.value;
+        textarea.setSelectionRange(length - fromStart, length - fromEnd);
       });
     }
   }
@@ -11244,8 +11304,8 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   // Called from success paths in Post Critique and Edit in Composer.
-  // Cancels any pending autosave (so it doesn't race the delete) and
-  // removes the server-side draft. Failures here are silent — the
+  // Stops the autosaver and removes the server-side draft, after any save
+  // that is still on its way. Failures here are silent — the
   // worst case is a stale draft that gets garbage-collected by the
   // TTL cleanup down the line.
   async _clearDraftAfterSuccess() {
@@ -11256,13 +11316,11 @@ export default class NpnCritiqueReplyModal extends Component {
     if (!topicId) {
       return;
     }
-    this._autosaver?.cancel?.();
+    this._autosaver?.destroy();
     // Tell sibling entry-points the draft is gone even if the DELETE
     // request itself fails — the modal is closing on success either
     // way, and the next page render will reconcile with the server.
-    if (this.draftHasSaved) {
-      this._broadcastDraftChanged(false);
-    }
+    this._broadcastDraftChanged(false);
     try {
       await deleteServerDraft(topicId);
     } catch (_e) {
@@ -11359,6 +11417,40 @@ export default class NpnCritiqueReplyModal extends Component {
         {{/if}}
       </:headerBelowTitle>
 
+      {{! Outside the scrolling body, so that it is always in view and never
+          covers the line someone is writing. }}
+      <:belowHeader>
+        {{#if this.workLoadFailed}}
+          <div
+            class="npn-critique-reply-modal__draft-notice
+              npn-critique-reply-modal__draft-notice--load-failed"
+            role="alert"
+          >
+            <p>{{this.workLoadFailedMessage}}</p>
+            <DButton
+              class="btn-primary npn-critique-reply-modal__load-work"
+              @action={{this._loadWork}}
+              @isLoading={{this.workLoading}}
+              @label="npn_critique_reply.modal.loading.try_again"
+            />
+            {{#unless this.isEditing}}
+              <DButton
+                class="btn-default npn-critique-reply-modal__start-fresh"
+                @action={{this.startFresh}}
+                @label="npn_critique_reply.modal.loading.start_fresh"
+              />
+            {{/unless}}
+          </div>
+        {{else if this.workLoadSlow}}
+          <div class="npn-critique-reply-modal__loading" role="status">
+            <span>
+              <span class="spinner small"></span>
+              {{this.workLoadMessage}}
+            </span>
+          </div>
+        {{/if}}
+      </:belowHeader>
+
       <:body>
         {{! Hidden autosave anchor. didUpdate fires whenever any
             draft-relevant tracked state changes (via draftSignature),
@@ -11400,27 +11492,6 @@ export default class NpnCritiqueReplyModal extends Component {
             covers ONLY the right writing pane — the reference image and
             visual tools on the left stay visible. See below. }}
 
-        {{#if this.draftLoadFailed}}
-          <div
-            class="npn-critique-reply-modal__draft-notice
-              npn-critique-reply-modal__draft-notice--load-failed"
-            role="alert"
-            {{didInsert this.scrollToNotice}}
-          >
-            <p>{{i18n "npn_critique_reply.modal.drafts.load_failed"}}</p>
-            <DButton
-              class="btn-primary npn-critique-reply-modal__load-draft"
-              @action={{this._loadDraft}}
-              @isLoading={{this.draftLoading}}
-              @label="npn_critique_reply.modal.drafts.load_again"
-            />
-            <DButton
-              class="btn-default npn-critique-reply-modal__start-fresh"
-              @action={{this.startFresh}}
-              @label="npn_critique_reply.modal.drafts.start_fresh"
-            />
-          </div>
-        {{/if}}
         {{#if this.draftImageVersionMissingMessage}}
           <div
             class="npn-critique-reply-modal__draft-notice
@@ -11441,8 +11512,9 @@ export default class NpnCritiqueReplyModal extends Component {
         {{/if}}
 
         <div
-          class="npn-critique-reply-modal__layout"
-          inert={{this.draftPending}}
+          class="npn-critique-reply-modal__layout
+            {{if (or this.workLoadSlow this.workLoadFailed) '--waiting'}}"
+          inert={{and this.workPending this.isEditing}}
         >
           {{! Left pane wraps the image column AND the Processing
               Example row so they share a single scroll context,
@@ -11456,6 +11528,7 @@ export default class NpnCritiqueReplyModal extends Component {
           {{#if (or this.hasImage this.isProjectCritique)}}
             <div
               class="npn-critique-reply-modal__left-pane"
+              inert={{this.workPending}}
               {{didInsert this.setupLeftPane}}
             >
               {{#if this.sequenceBuilderOpen}}
@@ -13309,6 +13382,7 @@ export default class NpnCritiqueReplyModal extends Component {
               {{#if this.voiceNoteAvailable}}
                 <NpnCritiqueVoiceRecorder
                   class="npn-critique-reply-modal__voice-note"
+                  inert={{this.workPending}}
                   @voiceNote={{this.voiceNote}}
                   @onChange={{this.setVoiceNote}}
                   @onRecordingStart={{this.startVoicePointerCapture}}
@@ -13324,6 +13398,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 {{#if this.imageNotesTabAvailable}}
                   <div
                     class="npn-critique-reply-modal__context-switcher"
+                    inert={{this.workPending}}
                     role="tablist"
                     aria-label={{i18n
                       "npn_critique_reply.modal.writing_context.switcher_label"
@@ -13422,6 +13497,7 @@ export default class NpnCritiqueReplyModal extends Component {
                             @action={{this.openSequenceBuilder}}
                             @disabled={{this.isPosting}}
                             class="btn-flat btn-small npn-critique-reply-modal__toolbar-button npn-critique-reply-modal__toolbar-icon npn-critique-reply-modal__sequence-button"
+                            inert={{this.workPending}}
                           />
                         {{/if}}
                         <DButton
@@ -13444,6 +13520,7 @@ export default class NpnCritiqueReplyModal extends Component {
                           @action={{this.openSequenceBuilder}}
                           @disabled={{this.isPosting}}
                           class="btn-flat btn-small npn-critique-reply-modal__toolbar-button npn-critique-reply-modal__sequence-button"
+                          inert={{this.workPending}}
                         />
                       {{/if}}
                       <DButton
@@ -14063,7 +14140,7 @@ export default class NpnCritiqueReplyModal extends Component {
             @icon="eye"
             @label={{this.previewButtonLabel}}
             @title={{this.previewButtonTitle}}
-            @disabled={{or this.previewBuilding this.draftPending}}
+            @disabled={{or this.previewBuilding this.workPending}}
             @isLoading={{this.previewBuilding}}
           />
           <DButton
@@ -14071,7 +14148,7 @@ export default class NpnCritiqueReplyModal extends Component {
             @action={{this.postCritique}}
             @icon="reply"
             @label={{this.postButtonLabel}}
-            @disabled={{or this.isPosting this.draftPending}}
+            @disabled={{or this.isPosting this.workPending}}
             @isLoading={{this.isPosting}}
           />
         {{/if}}

@@ -38,11 +38,13 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   it larger, whatever tool is chosen: the tools only draw on the photograph.
 - **Server-side drafts**: in-progress critiques autosave to the `PluginStore`
   and can be minimized to a persistent dock and resumed across devices. The
-  workspace takes no input until the saved draft has loaded. If it can't be
+  critic can write while the saved draft loads, and it goes in front of what
+  they wrote. The image tools, posting and saving wait for it. If it can't be
   loaded, the critic tries again or starts fresh, and only then is anything
   saved over it.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
-  editing (`PostRevisor` under the hood).
+  editing (`PostRevisor` under the hood). It can't be edited before its text
+  has loaded; if that fails, the critic tries again.
 - **Leaving with unsaved work**: an edit has no draft, so every way out of a
   changed one (the X, Escape, Cancel, Back, a link, another dialog) asks first,
   with Discourse's own question. A new critique saves its draft on the way out,
