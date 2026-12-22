@@ -258,12 +258,12 @@ export default class NpnComposerRequestHint extends Component {
           >{{this.heading}}</span>
           {{#if this.styleLabel}}
             <span
-              class="npn-composer-request-hint__pill"
+              class="npn-composer-request-hint__value"
             >{{this.styleLabel}}</span>
           {{/if}}
           {{#if this.focusLabel}}
             <span
-              class="npn-composer-request-hint__pill"
+              class="npn-composer-request-hint__value"
             >{{this.focusLabel}}</span>
           {{/if}}
           <span class="npn-composer-request-hint__actions">

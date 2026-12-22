@@ -14,7 +14,9 @@ import { tracked } from "@glimmer/tracking";
 import UserAutocompleteResults from "discourse/components/user-autocomplete-results";
 import DButton from "discourse/ui-kit/d-button";
 import DEditor from "discourse/ui-kit/d-editor";
-import DModal from "discourse/ui-kit/d-modal";
+import DModal, {
+  CLOSE_INITIATED_BY_SWIPE_DOWN,
+} from "discourse/ui-kit/d-modal";
 import { ajax } from "discourse/lib/ajax";
 import dAutocomplete from "discourse/ui-kit/modifiers/d-autocomplete";
 import dAvatar from "discourse/ui-kit/helpers/d-avatar";
@@ -31,6 +33,7 @@ import Draft from "discourse/models/draft";
 import { and, eq, or } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
 import NpnCritiqueImageReference from "../npn-critique-image-reference";
+import NpnCritiqueProcessingExampleImage from "../npn-critique-processing-example-image";
 import NpnProjectWall from "../npn-project-wall";
 import NpnCritiqueVoiceRecorder from "../npn-critique-voice-recorder";
 import {
@@ -312,6 +315,8 @@ export default class NpnCritiqueReplyModal extends Component {
   @service toasts;
   @service dialog;
   @service appEvents;
+  @service router;
+  @service modal;
   // Core's global (Mousetrap) topic shortcuts. We pause them for the
   // lifetime of an open workspace so keys like `b` (bookmark), `r`
   // (reply), arrow navigation, and Enter don't leak through to the
@@ -706,7 +711,7 @@ export default class NpnCritiqueReplyModal extends Component {
   // closing and resuming on another device.
   @tracked voiceNote = null;
   // Live pointer capture for the take in progress (null between takes).
-  _voicePointerCapture = null;
+  @tracked _voicePointerCapture = null;
   @tracked processingExampleUploading = false;
   @tracked processingExampleError = null;
 
@@ -954,11 +959,33 @@ export default class NpnCritiqueReplyModal extends Component {
   _autosaver = null;
   _restoringDraft = false;
 
+  // Leaving with unsaved work (see confirmLeave):
+  //   _savedWork     — the critique as it stood when it was opened, as
+  //                    JSON. Null until the restore has settled.
+  //   _voiceBusy     — a take is being recorded or uploaded.
+  //   _askingToLeave — the question is on screen.
+  //   _leaving       — the work is posted, handed over or given up, so
+  //                    nothing may ask any more.
+  //   _undoingBack   — the next history event is our own `forward()`.
+  _savedWork = null;
+  _voiceBusy = false;
+  _askingToLeave = false;
+  _leaving = false;
+  _undoingBack = false;
+
   willDestroy() {
     this._voicePointerCapture?.capture.stop();
     this._voicePointerCapture = null;
     super.willDestroy(...arguments);
     this._destroyed = true;
+    this.router.off("routeWillChange", this, this._onRouteWillChange);
+    window.removeEventListener("beforeunload", this._onBeforeUnload);
+    this._stopGuardingModal();
+    // The workspace went away by itself (a save finished) with the
+    // question still up. There is nothing left to answer.
+    if (this._askingToLeave) {
+      this.dialog.cancel();
+    }
     this._autosaver?.destroy?.();
     this._autosaver = null;
     // Drop any in-flight docked-resize window listeners.
@@ -1765,6 +1792,9 @@ export default class NpnCritiqueReplyModal extends Component {
     // willDestroy).
     this._setupGlobalErrorCapture();
 
+    this.router.on("routeWillChange", this, this._onRouteWillChange);
+    window.addEventListener("beforeunload", this._onBeforeUnload);
+
     // Docked experiment: keep the dragged panel height within the
     // current viewport. Without this, dragging the panel tall and then
     // shrinking the window leaves the stored px height taller than the
@@ -1790,6 +1820,10 @@ export default class NpnCritiqueReplyModal extends Component {
       // restored content instead of being overwritten.
       this._initializeDraftSync().then(() => this._maybeInsertInitialQuote());
     }
+
+    // After `_restoreVoiceNoteFromPost`, which yields once for the same
+    // reason: no tracked state may be read in this first render frame.
+    Promise.resolve().then(() => this._rememberSavedWork());
   }
 
   // Insert a quote handed in via `model.initialQuote` (the post-selection
@@ -1934,6 +1968,7 @@ export default class NpnCritiqueReplyModal extends Component {
     // workspace (paired with `unpause` in willDestroy). pause() guards
     // its own torn-down state, so this is safe to call unconditionally.
     this.keyboardShortcuts.pause();
+    this.modal.show = this._showOtherModal;
   }
 
   // Public entry point for the native-Quote override: a quote selected from
@@ -2019,7 +2054,7 @@ export default class NpnCritiqueReplyModal extends Component {
     event.preventDefault();
   }
 
-  // Heading above the request pills: "{Photographer}'s request" using the
+  // Heading above the request values: "{Photographer}'s request" using the
   // OP's full name when known, else the generic "Photographer's request".
   get requestHeading() {
     const name = this.photographerName;
@@ -2631,7 +2666,7 @@ export default class NpnCritiqueReplyModal extends Component {
   //
   // When the photographer asked for Artistic / Expressive feedback on an
   // image, the workspace actively steers the critic toward it: a directive
-  // under the request pills, a mood-first editor placeholder, the
+  // under the request values, a mood-first editor placeholder, the
   // photographer's stated intent pinned beside the ask, mood-anchored Crop /
   // Attention note placeholders, and a reminder on the preview step.
   // Composition and processing stay in scope — the guidance asks that
@@ -2965,6 +3000,11 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   @action
+  setVoiceBusy(busy) {
+    this._voiceBusy = busy;
+  }
+
+  @action
   setVoiceNote(voiceNote) {
     this.voiceNote = voiceNote ?? null;
     if (voiceNote) {
@@ -3079,7 +3119,9 @@ export default class NpnCritiqueReplyModal extends Component {
       if (this._destroyed || this.voiceNote) {
         return;
       }
-      this.voiceNote = parseVoiceNoteFromRaw(raw);
+      this._restoreSavedWork(() => {
+        this.voiceNote = parseVoiceNoteFromRaw(raw);
+      });
     } catch (e) {
       this._recordError("voice_note_restore", e, null, "warn");
     }
@@ -4211,7 +4253,7 @@ export default class NpnCritiqueReplyModal extends Component {
   // exit animation BEFORE invoking the wrapped handler, so the modal
   // is already half-closed by the time we'd get to ignore the call.
   @action
-  beforeClose() {
+  async beforeClose({ initiatedBy } = {}) {
     // Photographer's Notes panel is the topmost layer — X / Escape /
     // click-outside closes it first, leaving the workspace open. (DModal
     // listens for Escape in the capture phase on documentElement, so an
@@ -4241,13 +4283,181 @@ export default class NpnCritiqueReplyModal extends Component {
       }
       return false;
     }
+    const canClose = await this.confirmLeave();
+    if (!canClose && initiatedBy === CLOSE_INITIATED_BY_SWIPE_DOWN) {
+      this._undoSwipe();
+    }
+    return canClose;
+  }
+
+  // DModal leaves a swiped-down modal where the finger let go of it.
+  _undoSwipe() {
+    document
+      .querySelectorAll(
+        ".npn-critique-reply-modal .d-modal__container, .d-modal__backdrop"
+      )
+      .forEach((element) =>
+        element.getAnimations().forEach((animation) => animation.cancel())
+      );
+  }
+
+  // ---- Leaving with unsaved work ---------------------------------------
+  //
+  // Every way out goes through `confirmLeave`: the X, Escape and a click
+  // outside (`beforeClose`), Cancel, Minimize, a route change (Back or a
+  // link), and another modal taking the workspace's place.
+
+  // What the critique holds, without what is merely on screen.
+  _workSnapshot() {
+    return JSON.stringify({
+      ...this._buildDraftPayload(),
+      selected_image_index: undefined,
+      active_writing_context: undefined,
+      large_image_view: undefined,
+      project_view: undefined,
+      ui: undefined,
+    });
+  }
+
+  _rememberSavedWork() {
+    if (!this._destroyed) {
+      this._savedWork = this._workSnapshot();
+    }
+  }
+
+  // Runs a restore that arrives late from the server, without it counting
+  // as a change made by the critic.
+  _restoreSavedWork(restore) {
+    const changed =
+      this._savedWork !== null && this._workSnapshot() !== this._savedWork;
+    restore();
+    if (!changed) {
+      this._rememberSavedWork();
+    }
+  }
+
+  // Whether closing now throws something away. A new critique keeps its
+  // text and marks in the server draft, so there only a take that isn't
+  // attached yet is at stake. An edit has no draft.
+  get wouldLoseWork() {
+    if (this._leaving) {
+      return false;
+    }
+    if (this._voiceBusy) {
+      return true;
+    }
+    return (
+      !this.draftsEnabled &&
+      (this.processingExampleUploading ||
+        (this._savedWork !== null && this._workSnapshot() !== this._savedWork))
+    );
+  }
+
+  // Resolves true when the workspace may close. Asks first if that would
+  // lose work, with Discourse's own words for discarding an edit.
+  async confirmLeave() {
+    if (this._askingToLeave) {
+      return false;
+    }
+    if (this.wouldLoseWork) {
+      this._askingToLeave = true;
+      window.addEventListener("keydown", this._onQuestionKeydown, true);
+      const discard = await this.dialog.deleteConfirm({
+        message: i18n("post.cancel_composer.confirm_edit"),
+        confirmButtonLabel: "post.cancel_composer.discard_edit",
+      });
+      window.removeEventListener("keydown", this._onQuestionKeydown, true);
+      this._askingToLeave = false;
+      if (!discard || this._destroyed) {
+        return false;
+      }
+    }
     // Best-effort flush of any pending debounced save so the saved draft
-    // is current when the workspace closes (X / Esc / click-outside).
-    // Fire-and-forget — we don't block or reopen the close on the result;
-    // the draft is the user's safety net via the footer "Resume" button.
-    this._flushDraftBestEffort();
+    // is current when the workspace closes. Fire-and-forget — we don't
+    // block or reopen the close on the result; the draft is the user's
+    // safety net via the footer "Resume" button.
+    if (!this._leaving) {
+      this._flushDraftBestEffort();
+    }
     return true;
   }
+
+  // DModal cancels every key pressed outside it, so the question on top
+  // could not be answered from the keyboard. Keep the keys from it.
+  _onQuestionKeydown = (event) => {
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      this.dialog.cancel();
+    }
+  };
+
+  // Core closes the workspace after any completed route change, so ask
+  // before the change happens.
+  async _onRouteWillChange(transition) {
+    if (transition.isAborted || this._leaving) {
+      return;
+    }
+    // The router starts the change inside the browser's own history event.
+    const wentBack = window.event?.type === "popstate";
+    if (wentBack && this._undoingBack) {
+      transition.abort();
+      return;
+    }
+    // Back with the full-size view open closes only the view.
+    if (wentBack && window.pswp) {
+      transition.abort();
+      this._undoBack();
+      window.pswp.close();
+      return;
+    }
+    if (!this.wouldLoseWork) {
+      this._flushDraftBestEffort();
+      return;
+    }
+    transition.abort();
+    if (await this.confirmLeave()) {
+      this._leaving = true;
+      this.args.closeModal?.();
+      transition.retry();
+    } else if (wentBack) {
+      this._undoBack();
+    }
+  }
+
+  // The browser has already moved to the other address when the router
+  // hears of it. Staying means returning to this page's own history entry,
+  // or the next press of Back would skip a page.
+  _undoBack() {
+    this._undoingBack = true;
+    window.addEventListener("popstate", () => (this._undoingBack = false), {
+      once: true,
+    });
+    window.history.forward();
+  }
+
+  // Only one modal shows at a time: opening another one (Share, a flag, a
+  // second critique) replaces the workspace without asking it, and the
+  // docked workspace leaves the topic in reach. So while the workspace is
+  // open, this stands in for the modal service's `show`.
+  _showOtherModal = async (...args) => {
+    if (!(await this.confirmLeave())) {
+      return;
+    }
+    this._stopGuardingModal();
+    return this.modal.show(...args);
+  };
+
+  _stopGuardingModal() {
+    if (this.modal.show === this._showOtherModal) {
+      delete this.modal.show;
+    }
+  }
+
+  _onBeforeUnload = (event) => {
+    if (this.wouldLoseWork) {
+      event.preventDefault();
+    }
+  };
 
   // Footer Cancel button. Calls `closeModal` directly (it doesn't
   // route through DModal's `beforeClose` because the button isn't
@@ -4255,13 +4465,14 @@ export default class NpnCritiqueReplyModal extends Component {
   // focus-mode behaviour as the X so the two close paths behave
   // consistently.
   @action
-  cancelOrExitFocus() {
+  async cancelOrExitFocus() {
     if (this.visualFocusMode) {
       this.visualFocusMode = false;
       return;
     }
-    this._flushDraftBestEffort();
-    this.args.closeModal?.();
+    if (await this.confirmLeave()) {
+      this.args.closeModal?.();
+    }
   }
 
   // Fire-and-forget flush used by the plain close paths. Swallows
@@ -4287,6 +4498,9 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   async minimize() {
     if (this.isPosting) {
+      return;
+    }
+    if (this.wouldLoseWork && !(await this.confirmLeave())) {
       return;
     }
     // Preview is ephemeral; resume always returns to edit mode.
@@ -9115,6 +9329,7 @@ export default class NpnCritiqueReplyModal extends Component {
             processingExamplePayload,
             voiceNotePayload
           );
+      this._leaving = true;
       if (this._destroyed) {
         // Post was created server-side; modal is gone. MessageBus will
         // deliver the new reply to any open topic page.
@@ -9611,6 +9826,7 @@ export default class NpnCritiqueReplyModal extends Component {
     // time. That's better than silently destroying their visual-notes
     // work in the workspace draft.
     this._autosaver?.cancel?.();
+    this._leaving = true;
 
     this.args.closeModal();
 
@@ -10156,7 +10372,9 @@ export default class NpnCritiqueReplyModal extends Component {
       // typing while the request was in flight. Typing during the
       // 100-200ms RTT is unlikely but real on slow connections.
       if (!this.overallCritiqueText) {
-        this.overallCritiqueText = text;
+        this._restoreSavedWork(() => {
+          this.overallCritiqueText = text;
+        });
       }
     } catch (e) {
       // Soft failure — leave the textarea empty. We deliberately
@@ -11137,15 +11355,11 @@ export default class NpnCritiqueReplyModal extends Component {
               {{#if this.viewingProcessingExample}}
                 {{! The alt text on the <img> already carries the
                     accessible name; no separate figcaption needed. }}
-                <div
-                  class="npn-critique-reply-modal__processing-example-large"
-                >
-                  <img
-                    class="npn-critique-reply-modal__processing-example-large-img"
-                    src={{this.processingExample.url}}
-                    alt={{this.largeImageAlt}}
-                  />
-                </div>
+                <NpnCritiqueProcessingExampleImage
+                  @imageUrl={{this.processingExample.url}}
+                  @alt={{this.largeImageAlt}}
+                  @pointerRecording={{this._voicePointerCapture}}
+                />
               {{else}}
               <NpnCritiqueImageReference
                 @imageUrl={{this.effectiveImageUrl}}
@@ -11155,6 +11369,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 @pins={{this.notes}}
                 @crop={{this.crop}}
                 @visualMode={{this.visualMode}}
+                @pointerRecording={{this._voicePointerCapture}}
                 @areaShapeMode={{this.areaShapeMode}}
                 @eyePathInteractionMode={{this.eyePathInteractionMode}}
                 @selectedNumber={{this.selectedPinNumber}}
@@ -12637,7 +12852,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 aria-labelledby="npn-critique-reply-request-heading"
               >
                 {{! Photographer (OP) avatar — sits to the left, spanning
-                    the heading + request pills via CSS grid. Native
+                    the heading + request values via CSS grid. Native
                     Discourse avatar: `data-user-card` opens the user card
                     on click, and the link falls back to their profile. }}
                 {{#if this.photographer}}
@@ -12658,7 +12873,7 @@ export default class NpnCritiqueReplyModal extends Component {
                   {{this.requestHeading}}
                 </h3>
 
-                {{! One row under the heading: request pills aligned left,
+                {{! One row under the heading: request values aligned left,
                     the "View Photographer's Notes" action aligned right
                     (request + notes are both "what the photographer told
                     you"). Stays on one line at desktop widths; on narrow
@@ -12831,12 +13046,12 @@ export default class NpnCritiqueReplyModal extends Component {
               {{! Writing-context switcher + editor controls on one row,
                   directly above the editor: the Your Overall Critique / Your
                   Visual Notes tabs on the left, the formatting + insert-link
-                  icons on the right. This row replaces the old "Your
-                  Critique" heading, which was redundant once the tab labels
-                  became explicit. The Image/Visual Notes tab stays hidden on
-                  single-image critiques until there's something to put
-                  there. The editor's accessible name is carried by a
-                  visually-hidden <label> below (see writingPanelHeading). }}
+                  icons on the right. The Image/Visual Notes tab stays hidden
+                  until there's something to put there. Until then there is
+                  nothing to switch between, so the Overall label is a plain
+                  heading instead of a tab that does nothing. The editor's
+                  accessible name is carried by a visually-hidden <label>
+                  below (see writingPanelHeading). }}
               {{#if this.voiceNoteAvailable}}
                 <NpnCritiqueVoiceRecorder
                   class="npn-critique-reply-modal__voice-note"
@@ -12844,6 +13059,7 @@ export default class NpnCritiqueReplyModal extends Component {
                   @onChange={{this.setVoiceNote}}
                   @onRecordingStart={{this.startVoicePointerCapture}}
                   @onRecordingStop={{this.stopVoicePointerCapture}}
+                  @onBusyChange={{this.setVoiceBusy}}
                   @capturesPointer={{this.hasImage}}
                   @topicId={{this.topic.id}}
                   @disabled={{this.isPosting}}
@@ -12851,39 +13067,39 @@ export default class NpnCritiqueReplyModal extends Component {
               {{/if}}
 
               <div class="npn-critique-reply-modal__editor-header">
-                <div
-                  class="npn-critique-reply-modal__context-switcher"
-                  role="tablist"
-                  aria-label={{i18n
-                    "npn_critique_reply.modal.writing_context.switcher_label"
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    id="npn-critique-reply-context-overall"
-                    aria-controls="npn-critique-reply-textarea"
-                    aria-selected={{if
-                      (eq this.activeWritingContext "overall")
-                      "true"
-                      "false"
+                {{#if this.imageNotesTabAvailable}}
+                  <div
+                    class="npn-critique-reply-modal__context-switcher"
+                    role="tablist"
+                    aria-label={{i18n
+                      "npn_critique_reply.modal.writing_context.switcher_label"
                     }}
-                    class="npn-critique-reply-modal__context-tab
-                      {{if
-                        (eq this.activeWritingContext 'overall')
-                        'is-active'
-                      }}"
-                    disabled={{this.isPosting}}
-                    {{on "click" (fn this.setWritingContext "overall")}}
-                  >{{this.overallTabLabel}}{{#if this.hasOverallContent}}
-                      <span
-                        class="npn-critique-reply-modal__context-tab-dot"
-                        aria-label={{i18n
-                          "npn_critique_reply.modal.writing_context.overall_has_content"
-                        }}
-                      ></span>
-                    {{/if}}</button>
-                  {{#if this.imageNotesTabAvailable}}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      id="npn-critique-reply-context-overall"
+                      aria-controls="npn-critique-reply-textarea"
+                      aria-selected={{if
+                        (eq this.activeWritingContext "overall")
+                        "true"
+                        "false"
+                      }}
+                      class="npn-critique-reply-modal__context-tab
+                        {{if
+                          (eq this.activeWritingContext 'overall')
+                          'is-active'
+                        }}"
+                      disabled={{this.isPosting}}
+                      {{on "click" (fn this.setWritingContext "overall")}}
+                    >{{this.overallTabLabel}}{{#if this.hasOverallContent}}
+                        <span
+                          class="npn-critique-reply-modal__context-tab-dot"
+                          aria-label={{i18n
+                            "npn_critique_reply.modal.writing_context.overall_has_content"
+                          }}
+                        ></span>
+                      {{/if}}</button>
                     <button
                       type="button"
                       role="tab"
@@ -12908,8 +13124,12 @@ export default class NpnCritiqueReplyModal extends Component {
                           aria-label={{this.imageNotesCountLabel}}
                         >{{this.activeImageMarkCount}}</span>
                       {{/if}}</button>
-                  {{/if}}
-                </div>
+                  </div>
+                {{else}}
+                  <h3
+                    class="npn-critique-reply-modal__writing-heading"
+                  >{{this.overallTabLabel}}</h3>
+                {{/if}}
 
                 {{#unless this.linkFormOpen}}
                   <div

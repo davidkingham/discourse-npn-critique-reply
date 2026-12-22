@@ -15,9 +15,16 @@
 // skipped so prose context (e.g. an inline code snippet that happens
 // to contain `[1]`) doesn't get badged.
 //
+// A badge whose annotation is drawn on a marked-up image in the same post
+// opens that image when pressed. Every other badge is only a label.
+//
 // The decorator is intentionally idempotent: Discourse regenerates
 // the cooked HTML on update, so we always start from fresh markup
 // rather than detecting existing badges and skipping them.
+
+import lightbox from "discourse/lib/lightbox";
+import { i18n } from "discourse-i18n";
+import { annotationLabels } from "./npn-critique-reply-voice-note";
 
 // Annotation kind → CSS modifier class suffix. The mapping is small
 // and explicit so the SCSS file stays in lock-step.
@@ -79,6 +86,67 @@ export function buildAnnotationLabelMap(annotations) {
     }
   }
   return map;
+}
+
+// Label → the lightbox link of the marked-up image that shows it. A label
+// is left out when its annotation isn't in the payload, or when the post
+// has no such image, or shows it at full size already (no lightbox link).
+function buildAnnotationLinkMap(cookedElement, payload) {
+  const links = new Map();
+  const sources = Array.isArray(payload.sources) ? payload.sources : [];
+  for (const annotation of payload.annotations) {
+    const index = annotation?.image_index ?? 0;
+    const output = sources.length
+      ? sources.find((source) => source?.image_index === index)?.visual_output
+      : payload.visual_output;
+    const base62 = /^upload:\/\/([a-zA-Z0-9]+)/.exec(output?.short_url)?.[1];
+    const link =
+      base62 &&
+      cookedElement
+        .querySelector(`a.lightbox img[data-base62-sha1="${base62}"]`)
+        ?.closest("a.lightbox");
+    if (!link) {
+      continue;
+    }
+    for (const label of annotationLabels(annotation)) {
+      if (!links.has(label)) {
+        links.set(label, link);
+      }
+    }
+  }
+  return links;
+}
+
+// Pressing the badge opens the marked-up image it refers to, the same way
+// pressing the image does.
+function openImageOnPress(badge, link, cookedElement) {
+  const label = badge.getAttribute("data-label");
+  badge.classList.add("npn-annotation-badge--open");
+  badge.setAttribute("role", "button");
+  badge.setAttribute("tabindex", "0");
+  badge.setAttribute(
+    "title",
+    i18n("npn_critique_reply.annotation_badge.open", { label })
+  );
+
+  const open = async (event) => {
+    // The voice walkthrough takes over badges that have a moment in the
+    // recording (npn-critique-reply-voice-walkthrough.js).
+    if (badge.classList.contains("npn-annotation-badge--jump")) {
+      return;
+    }
+    event.preventDefault();
+    // Core sets this up for every post. Waiting for it means an early
+    // press can't follow the link to the image file instead.
+    await lightbox(cookedElement);
+    link.click();
+  };
+  badge.addEventListener("click", open);
+  badge.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      open(event);
+    }
+  });
 }
 
 // Maps an annotation-reference label to its badge CSS-suffix variant
@@ -205,7 +273,8 @@ function replaceTokensInTextNode(textNode, resolveSuffix) {
     span.className = `npn-annotation-badge npn-annotation-badge--${suffix}`;
     // Visible badge text omits the brackets — the styled pill IS the
     // visual reference. The data-label attribute keeps the original
-    // token addressable for future scroll-to / highlight features.
+    // token addressable: it is how a badge finds the image to open and
+    // the voice walkthrough finds its moment.
     span.textContent = label;
     span.setAttribute("data-label", label);
     fragment.appendChild(span);
@@ -256,6 +325,16 @@ export function decorateCriticueReplyAnnotations(cookedElement, helper) {
     cookedElement,
     (label) => labelMap.get(label) ?? annotationLabelToBadgeSuffix(label)
   );
+
+  const links = buildAnnotationLinkMap(cookedElement, payload);
+  for (const badge of cookedElement.querySelectorAll(
+    ".npn-annotation-badge[data-label]"
+  )) {
+    const link = links.get(badge.getAttribute("data-label"));
+    if (link) {
+      openImageOnPress(badge, link, cookedElement);
+    }
+  }
 }
 
 // Reusable: decorate an arbitrary element's annotation-reference tokens

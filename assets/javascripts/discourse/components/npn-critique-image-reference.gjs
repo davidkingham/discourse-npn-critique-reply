@@ -8,13 +8,13 @@ import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import willDestroy from "@ember/render-modifiers/modifiers/will-destroy";
 import { modifier } from "ember-modifier";
-import lightbox from "discourse/lib/lightbox";
 import dIcon from "discourse/ui-kit/helpers/d-icon";
 import { eq } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
 import { createAnnotationStage } from "../lib/npn-critique-reply-konva-stage";
 import { recordPluginError } from "../lib/npn-critique-reply-error-bus";
 import { logImageContrastProbe } from "../lib/npn-critique-reply-mark-contrast";
+import NpnCritiqueFullSizeLink from "./npn-critique-full-size-link";
 
 // Wraps the OP's primary image inside the Critique Helper modal and
 // hosts the Visual Notes overlay.
@@ -73,6 +73,9 @@ export default class NpnCritiqueImageReference extends Component {
   @tracked _naturalWidth = 0;
   @tracked _naturalHeight = 0;
 
+  // Opens the full-size view; handed up by the link beside the image.
+  _openFullSize = null;
+
   get altText() {
     return this.args.alt ?? i18n("npn_critique_reply.modal.image_alt");
   }
@@ -81,6 +84,19 @@ export default class NpnCritiqueImageReference extends Component {
   // know the real dimensions (so the lightbox can offer 100%).
   get canZoom() {
     return this._naturalWidth > 0 && this._naturalHeight > 0;
+  }
+
+  // With no tool chosen, pressing the photograph opens it larger, as it
+  // does everywhere else on the site. A chosen tool owns every press, and
+  // so does a voice note being recorded: presses are part of that take.
+  get canEnlarge() {
+    return this.canZoom && !this.args.visualMode && !this.args.pointerRecording;
+  }
+
+  get enlargeLabel() {
+    return i18n("npn_critique_reply.modal.image_enlarge", {
+      image: this.altText,
+    });
   }
 
   get pins() {
@@ -153,17 +169,11 @@ export default class NpnCritiqueImageReference extends Component {
     }
   }
 
-  // Open the currently-displayed reference image in Discourse's
-  // PhotoSwipe lightbox (fullscreen + scroll/pinch zoom to 100% + pan)
-  // so the critic can inspect detail / sharpness. Mirrors the canonical
-  // `uppy-image-uploader` trigger: wire the hidden `a.lightbox` anchor,
-  // then click it. PhotoSwipe renders its own top-layer overlay, so the
-  // workspace modal + Konva stage are untouched underneath.
   // Hand the zoom affordance up to the modal so it can render the
   // "Inspect detail" button inline with the Optional Visual Notes heading
   // (rather than overlaid on the image). We pass the current availability
-  // plus the bound trigger; the trigger keeps the Escape-guard + lightbox
-  // wiring here, in the component that owns the image + hidden anchor.
+  // plus the bound trigger, which opens the full-size view (see
+  // npn-critique-full-size-link.gjs).
   // Fires on mount and whenever `canZoom` flips (image load / swap).
   @action
   reportZoomState() {
@@ -175,66 +185,36 @@ export default class NpnCritiqueImageReference extends Component {
     this.args.onZoomStateChange?.(false, null);
   }
 
+  // Bound to the photograph and to the canvas that covers it once Konva
+  // has loaded. It has to be the native `click`: browsers don't send one
+  // after a scroll or a pinch. Pressing an existing mark selects it and
+  // its tool before `click` arrives, so `canEnlarge` is already false.
   @action
-  async openDetailLightbox() {
-    const anchor = document.querySelector(
-      ".npn-critique-image-reference__lightbox-anchor"
-    );
-    if (!anchor) {
-      return;
+  enlarge() {
+    if (this.canEnlarge) {
+      // Focus returns here when the large view closes. The canvas can't
+      // hold focus, so without this it would land on the whole workspace.
+      this._imageElement?.focus({ preventScroll: true });
+      this.openDetailLightbox();
     }
-    this._wireLightboxGuards();
-    // NOTE: do NOT pass siteSettings (or any large object) as the 2nd
-    // arg — `lightbox()` treats it as `additionalData` and copies every
-    // key onto each slide, so `siteSettings.title` ("Discourse") would
-    // clobber the caption title. The lib reads siteSettings it needs
-    // from its own helperContext.
-    await lightbox(anchor.closest(".npn-critique-image-reference__frame"));
-    if (this._destroyed) {
-      return;
-    }
-    anchor.click();
   }
 
-  // The workspace DModal listens for Escape in the CAPTURE phase on
-  // documentElement; PhotoSwipe's own Escape handler is bubble-phase
-  // (and the lib disables PhotoSwipe's built-in escKey), so without
-  // help, Escape closes the workspace and leaves the lightbox up.
-  // Register a capture-phase handler on `window` (the outermost target
-  // → fires first in the capture phase, before any document /
-  // documentElement listener): when a PhotoSwipe overlay is open, close
-  // IT and stop the event so the modal stays; otherwise let Escape fall
-  // through to the modal as normal. Wired once per component; inert when
-  // no lightbox is open; removed on teardown.
-  _wireLightboxGuards() {
-    if (this._lightboxGuardsWired) {
-      return;
-    }
-    this._lightboxGuardsWired = true;
-    this._lightboxEscHandler = (event) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      const pswp = document.querySelector(".pswp");
-      if (!pswp) {
-        return;
-      }
+  @action
+  enlargeOnKey(event) {
+    if (this.canEnlarge && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
-      event.stopImmediatePropagation();
-      pswp.querySelector("button.pswp__button--close")?.click();
-    };
-    window.addEventListener("keydown", this._lightboxEscHandler, true);
+      this.openDetailLightbox();
+    }
   }
 
-  _teardownLightboxGuards() {
-    if (!this._lightboxGuardsWired) {
-      return;
-    }
-    if (this._lightboxEscHandler) {
-      window.removeEventListener("keydown", this._lightboxEscHandler, true);
-      this._lightboxEscHandler = null;
-    }
-    this._lightboxGuardsWired = false;
+  @action
+  registerFullSizeLink(open) {
+    this._openFullSize = open;
+  }
+
+  @action
+  openDetailLightbox() {
+    return this._openFullSize?.();
   }
 
   // ---- Konva mount / sync / destroy -------------------------------
@@ -474,7 +454,6 @@ export default class NpnCritiqueImageReference extends Component {
   @action
   teardownKonva() {
     this._destroyed = true;
-    this._teardownLightboxGuards();
     if (this._konvaStage) {
       try {
         this._konvaStage.destroy();
@@ -725,7 +704,8 @@ export default class NpnCritiqueImageReference extends Component {
           {{if (eq @visualMode 'strong_area') 'is-strong-area-mode'}}
           {{if (eq @visualMode 'direction_arrow') 'is-direction-arrow-mode'}}
           {{if (eq @visualMode 'relationship_arrow') 'is-relationship-arrow-mode'}}
-          {{if this._konvaStage 'is-konva-active'}}"
+          {{if this._konvaStage 'is-konva-active'}}
+          {{if this.canEnlarge 'is-enlargeable'}}"
         data-markup-slot="image"
         {{didUpdate
           this.watchArgsForKonvaNeed
@@ -750,38 +730,27 @@ export default class NpnCritiqueImageReference extends Component {
             alt={{this.altText}}
             loading="lazy"
             decoding="async"
+            role={{if this.canEnlarge "button"}}
+            tabindex={{if this.canEnlarge "0"}}
+            aria-label={{if this.canEnlarge this.enlargeLabel}}
             {{didInsert this.registerImage}}
             {{on "load" this.handleImageLoad}}
+            {{on "click" this.enlarge}}
+            {{on "keydown" this.enlargeOnKey}}
           />
 
-          {{! Hidden anchor PhotoSwipe reads (href = full-res source,
-              dims drive zoom-to-100%). Triggered programmatically by
-              `openDetailLightbox`; visually hidden via CSS. No `title`
-              on purpose: a title makes the shared lightbox render a
-              caption AND reserve 75px of bottom padding for it
-              (paddingFn). Without one there's no caption and the image
-              expands into that space (symmetric ~20px padding). }}
-          <a
-            class="lightbox npn-critique-image-reference__lightbox-anchor"
-            href={{@imageUrl}}
-            data-large-src={{@imageUrl}}
-            data-target-width={{this._naturalWidth}}
-            data-target-height={{this._naturalHeight}}
-            rel="nofollow ugc noopener"
-            aria-hidden="true"
-            tabindex="-1"
-          >
-            <div class="meta">
-              <span class="informations">
-                {{this._naturalWidth}}x{{this._naturalHeight}}
-              </span>
-            </div>
-          </a>
+          <NpnCritiqueFullSizeLink
+            @imageUrl={{@imageUrl}}
+            @width={{this._naturalWidth}}
+            @height={{this._naturalHeight}}
+            @onReady={{this.registerFullSizeLink}}
+          />
 
           {{#if this._showKonvaContainer}}
             <div
               class="npn-critique-image-reference__konva-container"
               data-markup-slot="overlay"
+              {{on "click" this.enlarge}}
               {{didInsert this.mountKonva}}
               {{didUpdate
                 this.syncKonva

@@ -26,13 +26,24 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   markers (freehand, oval or rectangle), arrows, rotate/flip. The annotated image is flattened to a JPEG and
   posted into the reply; the annotation schema is stored on the post custom
   field `npn_visual_notes` so the critique can be reopened and re-edited.
+  In the posted critique, pressing a marker (1, A1, Crop) opens the marked-up
+  image it refers to.
+- **The photograph, larger**: with no annotation tool chosen, pressing the
+  photograph opens the same full-size view as "View Full Size". A chosen tool
+  owns every press.
 - **Processing example** (optional): download the reference image, process it
   externally, and re-upload one example (post custom field
   `npn_processing_example`). Gated globally and per-topic.
+  Pressing the example in the workspace opens it larger, whatever tool is
+  chosen: the tools only draw on the photograph.
 - **Server-side drafts**: in-progress critiques autosave to the `PluginStore`
   and can be minimized to a persistent dock and resumed across devices.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
   editing (`PostRevisor` under the hood).
+- **Leaving with unsaved work**: an edit has no draft, so every way out of a
+  changed one (the X, Escape, Cancel, Back, a link, another dialog) asks first,
+  with Discourse's own question. A new critique keeps its draft and asks only
+  while a voice note is being recorded.
 
 The reply is created through the standard `PostCreator` / `PostRevisor` (no
 guardian skipping), so critiques are ordinary posts — nothing about reading,
@@ -47,7 +58,7 @@ modal). Composition and processing stay in scope; the copy asks that
 suggestions be tied to how they change the mood. Projects, Technical and
 Artistic + Technical requests are unaffected.
 
-- A directive line under the request pills ("{Name} asked for artistic
+- A directive line under the request values ("{Name} asked for artistic
   feedback. Start with how the image feels to you…").
 - A mood-first placeholder in the Overall Critique editor.
 - "Questions to consider" for Standard and In-depth become a sequence: what do

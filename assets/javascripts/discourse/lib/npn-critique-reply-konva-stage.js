@@ -845,7 +845,8 @@ export async function createAnnotationStage({
     } else if (state.visualMode === "relationship_arrow") {
       container.style.cursor = "crosshair";
     } else {
-      container.style.cursor = "default";
+      // No tool: the stylesheet decides (zoom-in while a press enlarges).
+      container.style.cursor = "";
     }
   }
 
@@ -4110,6 +4111,17 @@ export async function createAnnotationStage({
     previewLayer.batchDraw();
   }
 
+  // After a touch, the browser also sends the mouse events of a click, and
+  // the handlers below take both: one press would add two notes, and Eye
+  // Path would save a point twice. So with a tool chosen, a touch stays a
+  // touch. Without one, the click has to arrive: it opens the photograph
+  // larger. A scroll or pinch is not cancelable by the time it ends.
+  stage.getContent().addEventListener("touchend", (event) => {
+    if (state.visualMode && event.cancelable) {
+      event.preventDefault();
+    }
+  });
+
   // Click / tap on empty area handler.
   //   • numbered_notes → add pin
   //   • crop_suggestion → no-op on click (handled by drag below)
@@ -4118,7 +4130,7 @@ export async function createAnnotationStage({
   //                falls through to single-point behaviour inside the
   //                mouseup handler — we deliberately don't double-fire
   //                via this click event.
-  //   • null → no-op (canvas is read-only)
+  //   • null → no-op (the image reference enlarges the photograph)
   stage.on("click tap", (e) => {
     if (e.target !== stage) {
       return;

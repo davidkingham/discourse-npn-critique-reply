@@ -179,7 +179,7 @@
 
 // What the photographer asked for, at the top of the native reply
 // composer (npn-composer-request-hint.gjs). One quiet strip: heading +
-// style/focus pills, an optional focus line, and the ask clamped to two
+// style/focus values, an optional focus line, and the ask clamped to two
 // lines so it never eats the writing area (full text on hover, and in the
 // topic itself).
 .npn-composer-request-hint {
@@ -218,12 +218,17 @@
     background: none;
   }
 
-  &__pill {
-    padding: 0.05em 0.55em;
-    border: 1px solid var(--primary-low-mid);
-    border-radius: 1em;
+  // Plain text, not pills: these are information, and the image choices
+  // just below (`.npn-composer-image__pill`) are pills you can press.
+  &__value {
     color: var(--primary-high);
     white-space: nowrap;
+
+    // Trails the value, so a wrapped line never starts with a dot.
+    &:has(+ &)::after {
+      content: "\00b7";
+      margin-left: 0.5em;
+    }
   }
 
   &__focus {
@@ -1262,6 +1267,7 @@
   // toggling between views. Kept in lockstep with __img above —
   // any change there should mirror here.
   &__processing-example-large {
+    position: relative;
     margin: 0;
     display: flex;
     align-items: center;
@@ -1280,6 +1286,16 @@
     height: auto;
     object-fit: contain;
     display: block;
+
+    &.is-enlargeable {
+      cursor: zoom-in;
+    }
+
+    // Inside the image: the frame clips anything beyond its edge.
+    &:focus-visible {
+      outline: 2px solid var(--tertiary);
+      outline-offset: -2px;
+    }
   }
 
   // -- Visual-tools mobile disclosure -----------------------------------
@@ -1513,7 +1529,7 @@
   // context switcher), not a standalone bordered card — the panel's own
   // tinted background + border already frame it, so a nested card would
   // read as redundant chrome. Just the "Photographer's Request" heading
-  // followed by the value pills, sharing one line and wrapping to extra
+  // followed by the values, sharing one line and wrapping to extra
   // rows only when the values are long.
 
   &__request {
@@ -1549,8 +1565,8 @@
     }
   }
 
-  // The row under the heading: request pills aligned left, the "View
-  // Photographer's Notes" button aligned right. On one line the pills
+  // The row under the heading: request values aligned left, the "View
+  // Photographer's Notes" button aligned right. On one line the values
   // (flex-grow) push the button to the right edge; space-between handles
   // the no-request case. When the row is too narrow the button wraps to
   // its own line and — because it has NO margin-left:auto — falls back to
@@ -1850,10 +1866,10 @@
     min-width: 0;
   }
 
-  // Rows collapse to their contents so each value pill becomes a direct
-  // flex child of the list (compact, scannable pills). The per-field
+  // Rows collapse to their contents so each value becomes a direct
+  // flex child of the list (compact, scannable). The per-field
   // "Style" / "Focus" labels are preserved for screen readers but hidden
-  // visually — the descriptive value pills read fine on their own and
+  // visually — the descriptive values read fine on their own and
   // the heading already frames the group.
   &__request-row {
     display: contents;
@@ -1872,21 +1888,21 @@
     }
     dd {
       margin: 0;
-      min-width: 0; // let pills wrap
+      min-width: 0; // let values wrap
+    }
+    // Trails the value, so a wrapped line never starts with a dot.
+    &:not(:last-child) dd::after {
+      content: "\00b7";
+      margin-left: 0.45em;
+      color: var(--primary-high);
     }
   }
 
-  // Pill for the value text. Subtle background + hairline border so
-  // it reads as a tag, not a button. Wraps cleanly on long focus
-  // names instead of overflowing the row.
+  // The value text. Plain, with a dot between values: it is information,
+  // so it must not share the outline of the controls around it. Wraps
+  // cleanly on long focus names instead of overflowing the row.
   &__request-value {
-    display: inline-block;
-    max-width: 100%;
-    padding: 0.15em 0.55em;
-    background: var(--secondary);
     color: var(--primary-high);
-    border: 1px solid var(--primary-low);
-    border-radius: 999px;
     font-size: var(--font-down-1);
     line-height: 1.35;
     overflow-wrap: anywhere;
@@ -2067,7 +2083,7 @@
     white-space: nowrap;
   }
 
-  // Critique editor header: the "Your Critique" heading on the left, the
+  // Critique editor header: the writing heading or tabs on the left, the
   // icon-only formatting + link controls on the right, on one line. Wraps
   // gracefully (controls drop below the heading) only when space is tight.
   &__editor-header {
@@ -2076,6 +2092,12 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 0.35em 0.75em;
+  }
+
+  // "Your Overall Critique" while it is the only writing context.
+  &__writing-heading {
+    @extend %npn-critique-section-heading;
+    margin: 0;
   }
 
   // -- Writing-context switcher -----------------------------------------
@@ -2842,7 +2864,6 @@
     &__image-col {
       border-color: ButtonText;
     }
-    &__request-value,
     &__more-ideas,
     &__textarea {
       border-color: ButtonText;
@@ -2853,6 +2874,31 @@
 // =====================================================================
 // Image reference component (image + reserved markup-tool overlay slot)
 // =====================================================================
+
+// Hidden anchor that PhotoSwipe reads (href = full-res source). Kept
+// in the DOM and clickable-by-script, but never visible or focusable
+// — the visible affordances are the image beside it and
+// `__zoom-button`, which trigger it. Uses the bulletproof
+// visually-hidden pattern with `!important` on the out-of-flow
+// properties so core `.lightbox` / `a` defaults can't pull it back into
+// the flow and add empty space below the image.
+.npn-critique-full-size-link {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+
+  .meta {
+    display: none;
+  }
+}
 
 .npn-critique-image-reference {
   margin: 0;
@@ -2890,30 +2936,6 @@
   // the Optional Visual Notes heading (see
   // `.npn-critique-reply-modal__zoom-button`). This component just reports
   // its availability + trigger up via @onZoomStateChange.
-
-  // Hidden anchor that PhotoSwipe reads (href = full-res source). Kept
-  // in the DOM and clickable-by-script, but never visible or focusable
-  // — the visible affordance is `__zoom-button`, which triggers it.
-  // Uses the bulletproof visually-hidden pattern with `!important` on
-  // the out-of-flow properties so core `.lightbox` / `a` defaults can't
-  // pull it back into the flow and add empty space below the image.
-  &__lightbox-anchor {
-    position: absolute !important;
-    width: 1px !important;
-    height: 1px !important;
-    margin: -1px !important;
-    padding: 0 !important;
-    border: 0 !important;
-    overflow: hidden !important;
-    clip: rect(0, 0, 0, 0);
-    clip-path: inset(50%);
-    opacity: 0;
-    pointer-events: none;
-
-    .meta {
-      display: none;
-    }
-  }
 
   // In-flow IMG sized purely by max-width / max-height caps. With
   // both width and height set to `auto`, the IMG element renders
@@ -2957,6 +2979,18 @@
     height: auto;
     margin: 0 auto;
     background: var(--secondary);
+
+    // Inside the image: the frame clips anything beyond its edge.
+    &:focus-visible {
+      outline: 2px solid var(--tertiary);
+      outline-offset: -2px;
+    }
+  }
+
+  // No tool chosen: a press opens the photograph larger.
+  &.is-enlargeable &__img,
+  &.is-enlargeable &__konva-container {
+    cursor: zoom-in;
   }
 
   // Reserved overlay for Visual Notes (and future markup tools). At rest
@@ -4783,22 +4817,12 @@ html.modal-open .fk-d-menu[data-identifier="usercard"] {
   }
 }
 
-// Annotation pills that jump the voice walkthrough to the moment the
-// critic pointed at that mark. The small triangle is the only visual
-// change, so pills without a moment look exactly as before.
+// Annotation pills that do something when pressed: open the marked-up
+// image (`--open`), or jump the voice walkthrough to the moment the
+// critic pointed at that mark (`--jump`, which wins when both apply).
+.npn-annotation-badge--open,
 .npn-annotation-badge--jump {
   cursor: pointer;
-
-  &::after {
-    content: "";
-    display: inline-block;
-    margin-left: 0.3em;
-    border-style: solid;
-    border-width: 0.28em 0 0.28em 0.42em;
-    border-color: transparent transparent transparent currentcolor;
-    vertical-align: 0.05em;
-    opacity: 0.85;
-  }
 
   &:hover,
   &:focus-visible {
@@ -4808,5 +4832,19 @@ html.modal-open .fk-d-menu[data-identifier="usercard"] {
   &:focus-visible {
     outline: 2px solid var(--tertiary);
     outline-offset: 2px;
+  }
+}
+
+// The small triangle tells the two apart.
+.npn-annotation-badge--jump {
+  &::after {
+    content: "";
+    display: inline-block;
+    margin-left: 0.3em;
+    border-style: solid;
+    border-width: 0.28em 0 0.28em 0.42em;
+    border-color: transparent transparent transparent currentcolor;
+    vertical-align: 0.05em;
+    opacity: 0.85;
   }
 }
