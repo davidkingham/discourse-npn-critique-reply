@@ -452,8 +452,9 @@ function ratioValueFor(name) {
 // for free), return the constrained end point. The dominant drag axis
 // wins — drag mostly horizontally and the height shrinks to the ratio;
 // drag mostly vertically and the width shrinks. This matches how the
-// crop tool in Photoshop / Lightroom behaves with a ratio lock.
-function constrainDragToRatio(startX, startY, endX, endY, ratioValue) {
+// crop tool in Photoshop / Lightroom behaves with a ratio lock. The other
+// axis grows with it, so the box is scaled down to stay in the photograph.
+function constrainDragToRatio(startX, startY, endX, endY, ratioValue, stage) {
   if (ratioValue == null) {
     return { endX, endY };
   }
@@ -474,9 +475,13 @@ function constrainDragToRatio(startX, startY, endX, endY, ratioValue) {
     width = height * ratioValue;
   }
 
+  const roomX = dx >= 0 ? stage.width() - startX : startX;
+  const roomY = dy >= 0 ? stage.height() - startY : startY;
+  const scale = Math.min(1, roomX / (width || 1), roomY / (height || 1));
+
   return {
-    endX: startX + signX * width,
-    endY: startY + signY * height,
+    endX: startX + signX * width * scale,
+    endY: startY + signY * height * scale,
   };
 }
 
@@ -702,6 +707,11 @@ export async function createAnnotationStage({
   // on empty stage in crop mode; cleared on pointerup.
   let cropDrag = null;
 
+  // For a stroke of any tool: whether the mouse draws it, and the last place
+  // it was moved to.
+  let isMouseStroke = false;
+  let lastStrokePosition = null;
+
   // Draw Area in-flight state for the path-shape variant of
   // Attention / Strong Area. Mirrors `eyePathDrag` in structure:
   // sampled pixel points + last-sample anchor for distance-based
@@ -716,7 +726,6 @@ export async function createAnnotationStage({
   // and need a few samples to define a shape; finer than eye_path's
   // smoothing so corners survive simplification.
   const AREA_PATH_SAMPLE_MIN_PX = 12;
-  const AREA_PATH_DRAG_THRESHOLD_PX = 10;
   const AREA_PATH_SIMPLIFY_TOLERANCE_PCT = 0.012;
   const AREA_PATH_HARD_CAP = 24;
   // Raw sampling cap during the drag — set above the schema cap so
@@ -3999,16 +4008,11 @@ export async function createAnnotationStage({
     if (!pos || sw === 0 || sh === 0 || !commit) {
       return;
     }
-    const dx = pos.x - drag.startX;
-    const dy = pos.y - drag.startY;
-    const totalDist = Math.sqrt(dx * dx + dy * dy);
     // Accidental tap or too-tiny scribble — drop the drag, do
     // nothing. We deliberately do NOT fall back to a rect-shape
-    // commit (the user explicitly chose Draw Area).
-    if (
-      totalDist < AREA_PATH_DRAG_THRESHOLD_PX ||
-      drag.points.length < 3
-    ) {
+    // commit (the user explicitly chose Draw Area). An outline may end
+    // where it began, so that distance says nothing about its size.
+    if (drag.points.length < 3) {
       return;
     }
     // Capture the final pointer position so the path actually
@@ -4162,6 +4166,8 @@ export async function createAnnotationStage({
     if (!pos) {
       return;
     }
+    isMouseStroke = e.evt.type === "mousedown";
+    lastStrokePosition = null;
     if (state.visualMode === "crop_suggestion" && !state.crop) {
       cropDrag = { startX: pos.x, startY: pos.y };
       return;
@@ -4243,11 +4249,24 @@ export async function createAnnotationStage({
     }
   });
 
-  stage.on("mousemove touchmove", () => {
+  // Where a stroke is now. It can leave the photograph, but its mark ends
+  // at the edge.
+  function strokePosition() {
     const pos = stage.getPointerPosition();
+    return (
+      pos && {
+        x: Math.max(0, Math.min(stage.width(), pos.x)),
+        y: Math.max(0, Math.min(stage.height(), pos.y)),
+      }
+    );
+  }
+
+  function continueStroke() {
+    const pos = strokePosition();
     if (!pos) {
       return;
     }
+    lastStrokePosition = pos;
     if (cropDrag) {
       const ratioValue = ratioValueFor(state.aspectRatio);
       const { endX, endY } = constrainDragToRatio(
@@ -4255,7 +4274,8 @@ export async function createAnnotationStage({
         cropDrag.startY,
         pos.x,
         pos.y,
-        ratioValue
+        ratioValue,
+        stage
       );
       renderPreview(cropDrag.startX, cropDrag.startY, endX, endY);
       return;
@@ -4329,10 +4349,9 @@ export async function createAnnotationStage({
       // even between sample points.
       renderEyePathPreview(eyePathDrag.points, pos.x, pos.y);
     }
-  });
+  }
 
-  stage.on("mouseup touchend", () => {
-    const pos = stage.getPointerPosition();
+  function endStroke(pos) {
     const sw = stage.width();
     const sh = stage.height();
 
@@ -4349,7 +4368,8 @@ export async function createAnnotationStage({
         start.startY,
         pos.x,
         pos.y,
-        ratioValue
+        ratioValue,
+        stage
       );
       const x1 = Math.min(start.startX, endX);
       const y1 = Math.min(start.startY, endY);
@@ -4575,7 +4595,42 @@ export async function createAnnotationStage({
       }));
       onCommitEyePath?.(asPct);
     }
-  });
+  }
+
+  stage.on("mousemove touchmove", continueStroke);
+  stage.on("mouseup touchend", () => endStroke(strokePosition()));
+
+  // Konva hears the mouse only over its canvas, so a stroke that leaves the
+  // photograph is followed from here. (A touch always stays with the element
+  // it began on.) Without a pressed button, the release was somewhere the
+  // page doesn't hear. Then the stroke ends where it was last seen, and one
+  // that never moved, like a right click for the browser's menu, is dropped.
+  function followStroke(event) {
+    const drawing =
+      cropDrag ||
+      attentionDrag ||
+      strongDrag ||
+      directionArrowDrag ||
+      relationshipArrowDrag ||
+      attentionPathDrag ||
+      strongPathDrag ||
+      eyePathDrag;
+    if (!drawing || !isMouseStroke) {
+      return;
+    }
+    if (event.type === "mousemove" && event.buttons === 0) {
+      endStroke(lastStrokePosition);
+    } else if (!stage.getContent().contains(event.target)) {
+      stage.setPointersPositions(event);
+      if (event.type === "mouseup") {
+        endStroke(strokePosition());
+      } else {
+        continueStroke();
+      }
+    }
+  }
+  window.addEventListener("mousemove", followStroke, true);
+  window.addEventListener("mouseup", followStroke, true);
 
   // ResizeObserver tracks image AND frame size changes (window resize,
   // modal width change, theme switch, dev tools open/close, etc.).
@@ -5025,6 +5080,8 @@ export async function createAnnotationStage({
     },
 
     destroy() {
+      window.removeEventListener("mousemove", followStroke, true);
+      window.removeEventListener("mouseup", followStroke, true);
       try {
         resizeObserver.disconnect();
       } catch (_e) {
