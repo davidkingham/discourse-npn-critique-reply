@@ -1,0 +1,48 @@
+# frozen_string_literal: true
+
+# Opens the critique workspace from both places a member can start one. A core
+# change that breaks it leaves the button dead or the window empty.
+describe "NPN critique reply | the critique workspace opens" do
+  fab!(:critic) { Fabricate(:user, trust_level: TrustLevel[2]) }
+  fab!(:photographer) { Fabricate(:user, trust_level: TrustLevel[2]) }
+  fab!(:category)
+  fab!(:topic) { Fabricate(:topic, category:, user: photographer) }
+  fab!(:upload) { Fabricate(:image_upload, user: photographer) }
+  fab!(:photo) do
+    Fabricate(
+      :post,
+      topic:,
+      user: photographer,
+      raw: "Does the light on the ridge hold your eye?\n\n![ridge](#{upload.short_url})",
+    )
+  end
+
+  before do
+    SiteSetting.npn_critique_reply_enabled = true
+    SiteSetting.npn_critique_reply_enabled_category_ids = category.id.to_s
+    sign_in(critic)
+  end
+
+  def expect_workspace
+    expect(page).to have_css(".npn-critique-reply-modal__layout")
+    expect(page).to have_css(".npn-critique-reply-modal__editor-wrap")
+  end
+
+  it "opens from the panel above the photo" do
+    visit topic.url
+    find(".npn-critique-reply-invitation-panel__start").click
+    expect_workspace
+  end
+
+  it "opens from the button under the topic" do
+    visit topic.url
+    find(".topic-footer-main-buttons .npn-critique-reply-start").click
+    expect_workspace
+  end
+
+  it "keeps the plain reply composer working" do
+    visit topic.url
+    find("#post_1 .post-controls .reply").click
+    expect(page).to have_css("#reply-control.open .d-editor-input")
+  end
+end
