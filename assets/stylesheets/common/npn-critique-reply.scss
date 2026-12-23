@@ -259,6 +259,21 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   }
 }
 
+// While someone types on a phone, core slides the text up over the fields
+// above it, plus a third of the page header, and switches off the title bar
+// underneath. A plain reply has no fields, so it keeps its title bar. The
+// strip above counts as a field, and would cost a reply its minimize and
+// close buttons. So here the text stops below the title bar, which stays on.
+#reply-control.composer-action-reply.has-composer-fields {
+  .d-editor-textarea-wrapper {
+    --header-offset: 0px;
+  }
+
+  .reply-to > * {
+    pointer-events: auto;
+  }
+}
+
 // Composer notices: "Answer everyone in one post?"
 // (npn-combine-replies-message.gjs) and the mention layout switch
 // (npn-mention-layout-message.gjs).
