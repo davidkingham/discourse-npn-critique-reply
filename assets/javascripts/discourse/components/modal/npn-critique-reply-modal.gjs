@@ -4572,12 +4572,14 @@ export default class NpnCritiqueReplyModal extends Component {
   // hears of it. Staying means returning to this page's own history entry,
   // or the next press of Back would skip a page. Forward, and a jump from
   // the browser's history list, arrive here too. A browser that doesn't
-  // tell its place in the history is taken to have gone one page back.
+  // tell its place in the history is taken to have gone one page back. So is
+  // a private window in Safari, which may go on naming a page it has left.
   _undoBack() {
+    const entry = window.navigation?.currentEntry;
     const steps =
-      this._historyIndex === undefined
+      this._historyIndex === undefined || entry?.url !== window.location.href
         ? 1
-        : this._historyIndex - window.navigation.currentEntry.index;
+        : this._historyIndex - entry.index;
     if (steps === 0) {
       return;
     }

@@ -209,17 +209,17 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
   });
 
   test("staying returns to the page's own place in the history", async function (assert) {
-    const at = (index) =>
+    const at = (index, url = window.location.href) =>
       Object.defineProperty(window.navigation, "currentEntry", {
         configurable: true,
-        value: { index },
+        value: { index, url },
       });
     const go = sinon.stub(window.history, "go");
     // The router hears of Back and Forward inside the browser's own event.
     const router = () => this.changeRoute();
     window.addEventListener("popstate", router);
-    const arriveAt = async (index) => {
-      at(index);
+    const arriveAt = async (index, url) => {
+      at(index, url);
       await triggerEvent(window, "popstate");
     };
 
@@ -240,6 +240,16 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
         await arriveAt(5);
         assert.dom(QUESTION).doesNotExist("returning doesn't ask");
       }
+
+      go.resetHistory();
+      await arriveAt(4);
+      await arriveAt(5);
+      await click(STAY);
+      assert.false(go.called, "Forward already led back while it asked");
+
+      await arriveAt(5, "https://example.com/the-page-it-left");
+      await click(STAY);
+      assert.deepEqual(go.lastCall?.args, [1], "Back in a private Safari window");
     } finally {
       window.removeEventListener("popstate", router);
       delete window.navigation.currentEntry;
