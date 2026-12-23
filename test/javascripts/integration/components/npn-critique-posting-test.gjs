@@ -149,6 +149,27 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     assert.strictEqual(this.saved.length, 1);
   });
 
+  test("the topic has no draft any more once it is posted", async function (assert) {
+    let answer;
+    pretender.delete(
+      "/npn-critique-reply/topics/1/draft.json",
+      () => new Promise((resolve) => (answer = resolve))
+    );
+    const topic = { ...TOPIC, npn_critique_reply_has_draft: true };
+    this.draft = { overall_critique_text: "The reeds glow." };
+    await this.open({ topic });
+    assert.true(topic.npn_critique_reply_has_draft);
+    find(POST).click();
+    await waitUntil(() => answer);
+    assert.false(topic.npn_critique_reply_has_draft);
+
+    // Another draft, before the forum answers.
+    topic.npn_critique_reply_has_draft = true;
+    answer(response({ success: true }));
+    await settled();
+    assert.true(topic.npn_critique_reply_has_draft);
+  });
+
   test("posting in the middle of a take includes it", async function (assert) {
     await this.open();
     await fillIn(TEXT, "The reeds glow.");

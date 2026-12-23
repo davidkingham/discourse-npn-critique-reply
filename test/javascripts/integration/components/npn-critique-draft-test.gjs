@@ -187,12 +187,21 @@ module("Integration | Component | npn critique | draft", function (hooks) {
     owner.register("controller:topic", topicController, { instantiate: false });
 
     this.draft = null;
+    topic.npn_critique_reply_has_draft = true;
     await this.open({ topic });
-    assert.false(topic.npn_critique_reply_has_draft, "there is none yet");
+    assert.false(topic.npn_critique_reply_has_draft, "there is none any more");
     await fillIn(TEXT, "Quiet water.");
-    await click(CLOSE);
+    await waitUntil(() => shown.npn_critique_reply_has_draft, {
+      timeout: 5000,
+    });
     assert.true(topic.npn_critique_reply_has_draft, "it was saved");
-    assert.true(shown.npn_critique_reply_has_draft, "on the page as well");
+    topicController.model = { ...noDraft };
+    await fillIn(TEXT, "Quiet water below.");
+    await click(CLOSE);
+    assert.true(
+      topicController.model.npn_critique_reply_has_draft,
+      "saved again, after core loaded the topic from before the draft"
+    );
 
     this.draft = OLD_DRAFT;
     topicController.model = another;

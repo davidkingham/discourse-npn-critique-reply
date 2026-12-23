@@ -10535,16 +10535,10 @@ export default class NpnCritiqueReplyModal extends Component {
       ) {
         this.errorMessage = null;
       }
-      const firstSave = !this.draftHasSaved;
       this.draftHasSaved = true;
-      // Tell sibling entry-points (footer Start button + OP invitation
-      // panel) that a draft now exists for this topic. Only fire on
-      // the FIRST save of the session — subsequent autosaves don't
-      // change the boolean state, and we don't want to spam listeners
-      // every ~1500ms while the user is typing.
-      if (firstSave) {
-        this._broadcastDraftChanged(true);
-      }
+      // With every save: core may have loaded the topic again since the last
+      // one, from before there was a draft.
+      this._broadcastDraftChanged(true);
     }
     // Record save failures in the diagnostic history so a chain of
     // repeated autosave errors shows up in the next "Copy diagnostic"
@@ -11602,10 +11596,9 @@ export default class NpnCritiqueReplyModal extends Component {
     // way, and the next page render will reconcile with the server.
     this._broadcastDraftChanged(false);
     try {
-      // Once more, for a topic that core loaded again in the meantime.
-      this._broadcastDraftChanged(
-        !!(await deleteServerDraft(topicId, this._postKeys.posted))
-      );
+      if (await deleteServerDraft(topicId, this._postKeys.posted)) {
+        this._broadcastDraftChanged(true);
+      }
     } catch (_e) {
       // Silent — the toast already says "critique posted".
     }
