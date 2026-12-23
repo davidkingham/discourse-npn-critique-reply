@@ -62,6 +62,14 @@ describe DiscourseNpnCritiqueReply::UnfinishedCritiques do
       ],
     )
 
+    freeze_time(now + 2.days)
+    DiscourseNpnCritiqueReply::DraftStore.keep(user_id: member.id, topic_id: ridge.id)
+    expect(described_class.list(member).last).to include(
+      saved_at: "2026-12-20T10:00:00Z",
+      kept_until: "2027-01-21T10:00:00Z",
+    )
+    expect(topics).to eq([reeds.id, ridge.id])
+
     SiteSetting.npn_critique_reply_draft_ttl_days = 0
     expect(described_class.list(member).first[:kept_until]).to eq(nil)
   end

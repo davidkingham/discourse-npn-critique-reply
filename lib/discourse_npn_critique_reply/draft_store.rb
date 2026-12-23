@@ -65,15 +65,30 @@ module DiscourseNpnCritiqueReply
     # Changes what is on screen in the draft of this version. Another one stays
     # as it is, and so does the time when it was saved.
     def save_view(user_id:, topic_id:, version:, view:)
+      add(user_id: user_id, topic_id: topic_id) do |draft|
+        view.slice(*DraftNormalizer::VIEW_FIELDS) if version_of(draft) == version
+      end
+    end
+
+    # Starts the draft's days again. What is in it stays as it is, and so does
+    # the time when it was saved.
+    def keep(user_id:, topic_id:)
+      add(user_id: user_id, topic_id: topic_id) { { "opened_at" => Time.now.utc.iso8601 } }
+    end
+
+    # Adds to the draft what the block returns for it.
+    def add(user_id:, topic_id:)
       row = find_row(user_id: user_id, topic_id: topic_id)
       return if row.nil?
 
       draft = PluginStore.cast_value(row.type_name, row.value)
-      return if version_of(draft) != version
+      fields = yield(draft)
+      return if fields.nil?
 
-      draft.merge!(view.slice(*DraftNormalizer::VIEW_FIELDS))
       # Not if it was saved again in this very moment.
-      PluginStoreRow.where(id: row.id, value: row.value).update_all(value: draft.to_json)
+      PluginStoreRow.where(id: row.id, value: row.value).update_all(
+        value: draft.merge(fields).to_json,
+      )
     end
 
     def delete(user_id:, topic_id:)
@@ -138,8 +153,9 @@ module DiscourseNpnCritiqueReply
       !fetch(user_id: user_id, topic_id: topic_id).nil?
     end
 
-    # When each of the user's drafts was saved, by topic, without the expired ones.
-    def saved_at_by_topic(user_id:)
+    # When each of the user's drafts was saved and until when it is kept, by
+    # topic, without the expired ones.
+    def times_by_topic(user_id:)
       prefix = key_prefix(user_id)
       PluginStoreRow
         .where(plugin_name: PLUGIN_NAME)
@@ -149,27 +165,33 @@ module DiscourseNpnCritiqueReply
           draft = PluginStore.cast_value(type, value)
           next if !draft.is_a?(Hash) || expired?(draft)
 
-          [key.delete_prefix(prefix).to_i, draft["updated_at"].to_s]
+          times = { saved_at: draft["updated_at"].to_s, kept_until: kept_until(draft) }
+          [key.delete_prefix(prefix).to_i, times]
         end
         .to_h
     end
 
-    # When a draft goes that is saved at this time and left alone. Nil when it
-    # never does.
-    def kept_until(saved_at)
+    # When the draft goes if it is left alone. Nil when it never does.
+    def kept_until(draft)
       ttl_days = SiteSetting.npn_critique_reply_draft_ttl_days.to_i
-      (Time.iso8601(saved_at) + ttl_days.days).iso8601 if ttl_days > 0 && saved_at.present?
+      from = kept_from(draft)
+      (Time.iso8601(from) + ttl_days.days).iso8601 if ttl_days > 0 && from.present?
+    end
+
+    # When the draft was last saved or opened. Its days count from here.
+    def kept_from(draft)
+      draft["opened_at"] || draft["updated_at"]
     end
 
     def expired?(payload)
       ttl_days = SiteSetting.npn_critique_reply_draft_ttl_days.to_i
       return false if ttl_days <= 0
 
-      updated_at = payload["updated_at"] || payload[:updated_at]
-      return false if updated_at.blank?
+      from = kept_from(payload)
+      return false if from.blank?
 
       cutoff = Time.now.utc - (ttl_days * 24 * 60 * 60)
-      Time.iso8601(updated_at.to_s) < cutoff
+      Time.iso8601(from.to_s) < cutoff
     rescue ArgumentError
       # Unparseable timestamp — treat as expired so we don't keep junk
       # around forever.

@@ -23,6 +23,10 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     }
   end
 
+  def stored_draft(user_id: user.id)
+    DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: user_id, topic_id: topic.id)
+  end
+
   describe "GET /npn-critique-reply/topics/:topic_id/draft" do
     context "when not signed in" do
       it "returns 403" do
@@ -62,6 +66,42 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         SiteSetting.npn_critique_reply_server_drafts_enabled = false
         get endpoint
         expect(response.status).to eq(404)
+      end
+
+      it "keeps a draft from the day it was opened last" do
+        SiteSetting.npn_critique_reply_draft_ttl_days = 30
+        put endpoint, params: { draft: valid_payload }
+        saved = stored_draft
+
+        freeze_time(29.days.from_now)
+        get endpoint
+        expect(response.parsed_body["draft"]["version"]).to eq(saved["updated_at"])
+        expect(stored_draft.except("opened_at")).to eq(saved)
+
+        freeze_time(29.days.from_now)
+        get endpoint
+        expect(response.parsed_body["draft"]["critique_text"]).to eq("Working draft text")
+
+        # A save starts them again too.
+        put endpoint, params: { draft: valid_payload }
+        freeze_time(29.days.from_now)
+        expect(stored_draft).to be_present
+        freeze_time(2.days.from_now)
+        expect(stored_draft).to eq(nil)
+      end
+
+      it "opens a draft even if that can't be noted" do
+        put endpoint, params: { draft: valid_payload }
+        DiscourseNpnCritiqueReply::DraftStore.stubs(:keep).raises("read-only")
+        get endpoint
+        expect(response.parsed_body["draft"]["critique_text"]).to eq("Working draft text")
+      end
+
+      it "saves a draft even if no page can be told" do
+        MessageBus.stubs(:publish).raises("a fault")
+        put endpoint, params: { draft: valid_payload }
+        expect(response.status).to eq(200)
+        expect(stored_draft).to be_present
       end
 
       it "ignores and prunes drafts older than the TTL" do
@@ -311,9 +351,7 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     end
 
     def words
-      DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: user.id, topic_id: topic.id)[
-        "overall_critique_text"
-      ]
+      stored_draft["overall_critique_text"]
     end
 
     it "keeps the one that was sent last" do
@@ -358,10 +396,6 @@ describe DiscourseNpnCritiqueReply::DraftsController do
       put view_endpoint, params: { view: view, version: version }, as: :json
     end
 
-    def stored(user_id: user.id)
-      DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: user_id, topic_id: topic.id)
-    end
-
     let(:here) { "0123456789abcdef.1" }
     let(:elsewhere) { "fedcba9876543210.1" }
 
@@ -370,7 +404,7 @@ describe DiscourseNpnCritiqueReply::DraftsController do
 
       it "changes what is on screen and nothing else" do
         freeze_time(3.days.ago) { save("The reeds glow.", here) }
-        before = stored
+        before = stored_draft
 
         look(
           here,
@@ -383,17 +417,17 @@ describe DiscourseNpnCritiqueReply::DraftsController do
           ),
         )
         expect(response.status).to eq(200)
-        expect(stored).to eq(before.merge(view).merge("ui" => { "prompts_expanded" => true }))
+        expect(stored_draft).to eq(before.merge(view).merge("ui" => { "prompts_expanded" => true }))
       end
 
       it "leaves a draft alone that was saved again since" do
         save("The reeds glow.", here)
         save("The reeds glow, and the ice holds.", elsewhere)
-        before = stored
+        before = stored_draft
 
         look(here, view)
         expect(response.status).to eq(200)
-        expect(stored).to eq(before)
+        expect(stored_draft).to eq(before)
       end
 
       it "leaves a draft alone that is saved in this very moment" do
@@ -408,7 +442,7 @@ describe DiscourseNpnCritiqueReply::DraftsController do
           .returns(here)
 
         look(here, view)
-        expect(stored).to eq("overall_critique_text" => "The ice holds.")
+        expect(stored_draft).to eq("overall_critique_text" => "The ice holds.")
       end
 
       it "doesn't bring a discarded draft back" do
@@ -416,14 +450,14 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         delete endpoint
         look(here, view)
         expect(response.status).to eq(200)
-        expect(stored).to eq(nil)
+        expect(stored_draft).to eq(nil)
       end
 
       it "works for a draft from before there were versions" do
         save("The reeds glow.", nil)
         get endpoint
         look(response.parsed_body["draft"]["version"], view)
-        expect(stored["selected_image_index"]).to eq(2)
+        expect(stored_draft["selected_image_index"]).to eq(2)
       end
 
       it "takes nothing that isn't there or isn't allowed" do
@@ -431,15 +465,15 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         put view_endpoint, params: { version: here }, as: :json
         expect(response.status).to eq(400)
         look(here, view.merge("project_view" => "elsewhere", "ui" => { "other" => 1 }))
-        expect(stored).to include("project_view" => "wall", "ui" => {})
+        expect(stored_draft).to include("project_view" => "wall", "ui" => {})
       end
 
       it "never reaches the draft of somebody else" do
         save("The reeds glow.", here)
         sign_in(other_user)
         look(here, view)
-        expect(stored["selected_image_index"]).to eq(0)
-        expect(stored(user_id: other_user.id)).to eq(nil)
+        expect(stored_draft["selected_image_index"]).to eq(0)
+        expect(stored_draft(user_id: other_user.id)).to eq(nil)
       end
 
       it "refuses a topic they can't see" do
@@ -518,6 +552,30 @@ describe DiscourseNpnCritiqueReply::DraftsController do
 
       freeze_time(2.minutes.from_now)
       expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id]])
+    end
+
+    it "happens when the member goes on with an older draft, which comes first now" do
+      newer = Fabricate(:post).topic
+      freeze_time
+      put endpoint, params: { draft: valid_payload }
+      freeze_time(1.day.from_now)
+      put "/npn-critique-reply/topics/#{newer.id}/draft.json", params: { draft: valid_payload }
+
+      freeze_time(1.day.from_now)
+      expect(heard { get endpoint }).to eq([[newer.id, topic.id]])
+      freeze_time(5.seconds.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id, newer.id]])
+      freeze_time(5.seconds.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([])
+    end
+
+    it "happens when a draft is opened, which keeps it longer" do
+      freeze_time
+      put endpoint, params: { draft: valid_payload }
+
+      freeze_time(1.day.from_now)
+      expect(heard { get endpoint }).to eq([[topic.id]])
+      expect(heard { get endpoint }).to eq([])
     end
 
     it "happens when the critique is posted" do

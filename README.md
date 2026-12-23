@@ -44,7 +44,8 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   saved over it. A draft that hasn't changed since it was loaded or saved isn't
   saved again: the critic may have written more on another device, or discarded
   it there. When only the view has changed, like the photograph shown, only that
-  is saved, and only if the draft on the server is still the same one.
+  is saved, and only if the draft on the server is still the same one. A draft
+  is kept for 30 days (a setting) after it was last saved or opened.
 - **Unfinished critiques**: while a member has a saved draft, one line on Home
   leads back into the one saved last, with one press. All of them are on the
   member's Drafts page, above Discourse's own, with the day each one is kept

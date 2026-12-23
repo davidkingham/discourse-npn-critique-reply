@@ -137,9 +137,8 @@ plugins:
     client: true
 
   # Drafts older than this are ignored on load (and may be cleaned up
-  # by future tasks). Inactivity-based: each autosave bumps the
-  # draft's updated_at, so the window resets on activity. Set to 0
-  # to disable expiry.
+  # by future tasks). The days start again when a draft is saved or
+  # opened. Set to 0 to disable expiry.
   npn_critique_reply_draft_ttl_days:
     default: 30
 

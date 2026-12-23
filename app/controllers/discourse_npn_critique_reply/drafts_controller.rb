@@ -23,9 +23,13 @@ module DiscourseNpnCritiqueReply
     before_action :ensure_can_reply, only: %i[update destroy]
 
     # GET /npn-critique-reply/topics/:topic_id/draft
+    #
+    # The workspace asks when it opens. A draft that somebody comes back to is
+    # kept from today on.
     def show
       draft = DraftStore.fetch(user_id: current_user.id, topic_id: @topic.id)
       if draft
+        keep_from_today(draft)
         render json: { draft: draft.merge("version" => DraftStore.version_of(draft)) }
       else
         render json: { draft: nil }
@@ -51,7 +55,7 @@ module DiscourseNpnCritiqueReply
         draft = { user_id: current_user.id, topic_id: @topic.id }
         last_saved_at = DraftStore.fetch(**draft)&.dig("updated_at")
         DraftStore.save_newest(**draft, payload: normalized)
-        UnfinishedCritiques.changed(current_user, last_saved_at: last_saved_at)
+        UnfinishedCritiques.changed(current_user, last: last_saved_at)
       end
       render json: { draft: normalized }
     rescue => e
@@ -99,6 +103,14 @@ module DiscourseNpnCritiqueReply
     end
 
     private
+
+    # The draft opens even if this fails, as while the forum is read-only.
+    def keep_from_today(draft)
+      DraftStore.keep(user_id: current_user.id, topic_id: @topic.id)
+      UnfinishedCritiques.changed(current_user, last: DraftStore.kept_from(draft))
+    rescue => e
+      Discourse.warn_exception(e, message: "[discourse-npn-critique-reply] draft not kept longer")
+    end
 
     def find_post(draft)
       post =

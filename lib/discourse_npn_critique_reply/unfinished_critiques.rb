@@ -33,7 +33,7 @@ module DiscourseNpnCritiqueReply
     def list(user)
       return [] unless enabled? && Access.can_critique?(user)
 
-      saved = DraftStore.saved_at_by_topic(user_id: user.id)
+      saved = DraftStore.times_by_topic(user_id: user.id)
       return [] if saved.empty?
 
       guardian = Guardian.new(user)
@@ -48,15 +48,14 @@ module DiscourseNpnCritiqueReply
         .where(id: saved.keys)
         .includes(:category)
         .select { |topic| can_go_on?(topic, first_posts[topic.id], guardian) }
-        .sort_by { |topic| saved[topic.id] }
+        .sort_by { |topic| saved[topic.id][:saved_at] }
         .reverse
         .map do |topic|
           {
             topic_id: topic.id,
             title: topic.title,
             url: topic.relative_url,
-            saved_at: saved[topic.id],
-            kept_until: DraftStore.kept_until(saved[topic.id]),
+            **saved[topic.id],
           }
         end
     rescue => e
@@ -65,11 +64,15 @@ module DiscourseNpnCritiqueReply
       []
     end
 
-    # After a draft came or went. `last_saved_at` is when it was saved before.
-    def changed(user, last_saved_at: nil)
-      return if last_saved_at.present? && last_saved_at > QUIET_FOR.ago.utc.iso8601
+    # After a draft was saved, opened or deleted. `last` is when that happened
+    # before.
+    def changed(user, last: nil)
+      return if last.present? && last > QUIET_FOR.ago.utc.iso8601
 
       MessageBus.publish(channel(user), { list: list(user) }, user_ids: [user.id])
+    rescue => e
+      # The draft itself is saved. Another page tells the member later.
+      Discourse.warn_exception(e, message: "[discourse-npn-critique-reply] open pages not told")
     end
 
     def channel(user)
