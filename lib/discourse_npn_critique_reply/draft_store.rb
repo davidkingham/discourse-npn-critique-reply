@@ -51,6 +51,17 @@ module DiscourseNpnCritiqueReply
       payload
     end
 
+    # The saves of a workspace can overtake each other on the way. The one that
+    # was sent last counts, whichever arrives last.
+    def save_newest(user_id:, topic_id:, payload:)
+      DistributedMutex.synchronize("npn_critique_draft_#{user_id}_#{topic_id}") do
+        stored = fetch(user_id: user_id, topic_id: topic_id)
+        next if stored && overtaken?(payload["version"], by: stored["version"])
+
+        save(user_id: user_id, topic_id: topic_id, payload: payload)
+      end
+    end
+
     # Changes what is on screen in the draft of this version. Another one stays
     # as it is, and so does the time when it was saved.
     def save_view(user_id:, topic_id:, version:, view:)
@@ -110,6 +121,13 @@ module DiscourseNpnCritiqueReply
     # "<key>.<number of the save>"
     def key_of(version)
       version.to_s.split(".").first
+    end
+
+    # Only saves of the same workspace can be compared.
+    def overtaken?(version, by:)
+      key, number = version.to_s.split(".")
+      newer_key, newer_number = by.to_s.split(".")
+      key.present? && key == newer_key && number.to_i < newer_number.to_i
     end
 
     # Lighter-weight than .fetch when callers only want to know whether

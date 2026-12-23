@@ -50,7 +50,7 @@ module DiscourseNpnCritiqueReply
       else
         draft = { user_id: current_user.id, topic_id: @topic.id }
         last_saved_at = DraftStore.fetch(**draft)&.dig("updated_at")
-        DraftStore.save(**draft, payload: normalized)
+        DraftStore.save_newest(**draft, payload: normalized)
         UnfinishedCritiques.changed(current_user, last_saved_at: last_saved_at)
       end
       render json: { draft: normalized }

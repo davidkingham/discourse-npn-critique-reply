@@ -300,6 +300,49 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     end
   end
 
+  describe "saves that overtake each other" do
+    before { sign_in(user) }
+
+    def save(text, version)
+      put endpoint,
+          params: { draft: { overall_critique_text: text, version: version } },
+          as: :json
+      expect(response.status).to eq(200)
+    end
+
+    def words
+      DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: user.id, topic_id: topic.id)[
+        "overall_critique_text"
+      ]
+    end
+
+    it "keeps the one that was sent last" do
+      save("Reeds and ice.", "0123456789abcdef.10")
+      save("Reeds.", "0123456789abcdef.9")
+      expect(words).to eq("Reeds and ice.")
+
+      save("Reeds and ice, and fog.", "0123456789abcdef.11")
+      expect(words).to eq("Reeds and ice, and fog.")
+    end
+
+    it "takes the save of another workspace, or without a version" do
+      save("Reeds and ice.", "0123456789abcdef.10")
+      save("From the phone.", "fedcba9876543210.1")
+      expect(words).to eq("From the phone.")
+      save("An older workspace.", nil)
+      expect(words).to eq("An older workspace.")
+      save("Reeds.", "0123456789abcdef.1")
+      expect(words).to eq("Reeds.")
+    end
+
+    it "takes a save after a discard" do
+      save("Reeds and ice.", "0123456789abcdef.10")
+      delete endpoint
+      save("Reeds.", "0123456789abcdef.9")
+      expect(words).to eq("Reeds.")
+    end
+  end
+
   describe "PUT /npn-critique-reply/topics/:topic_id/draft/view" do
     let(:view_endpoint) { "/npn-critique-reply/topics/#{topic.id}/draft/view.json" }
     let(:view) { { "selected_image_index" => 2, "active_writing_context" => "image" } }
