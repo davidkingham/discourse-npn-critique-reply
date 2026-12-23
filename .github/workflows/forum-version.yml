@@ -1,0 +1,81 @@
+name: Forum version
+
+# The forum can be a Discourse version behind `latest`, because it only updates once a
+# week. It then installs this plugin from its own version's d-compat branch, which
+# "Update compat branch" no longer moves. So after every merge, test against the exact
+# commit the forum runs, and move that branch if the tests pass.
+#
+# Does nothing while the forum and `latest` are on the same version: "Plugin Tests" and
+# "Update compat branch" already cover that.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - ".github/workflows/forum-version.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  forum:
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.read.outputs.core }}
+      branch: ${{ steps.read.outputs.branch }}
+      behind: ${{ steps.read.outputs.behind }}
+    steps:
+      - name: Read the forum's Discourse version
+        id: read
+        run: |
+          set -euo pipefail
+          page=$(curl -fsSL --retry 3 -m 30 https://community.naturephotographers.network/)
+          generator=$(grep -oE 'name="generator" content="Discourse [^"]+"' <<< "$page" | head -1)
+          forum=$(sed -E 's/.*content="Discourse ([0-9]+\.[0-9]+)\..*/\1/' <<< "$generator")
+          core=$(sed -E 's/.* version ([0-9a-f]{40})".*/\1/' <<< "$generator")
+          [[ "$forum" =~ ^[0-9]+\.[0-9]+$ && "$core" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not read the forum's version: $generator"; exit 1; }
+
+          latest=$(curl -fsSL --retry 3 -m 30 https://raw.githubusercontent.com/discourse/discourse/tests-passed/lib/version.rb |
+            sed -nE 's/.*STRING = "([0-9]+\.[0-9]+)\..*/\1/p' | head -1)
+          [ -n "$latest" ] || { echo "Could not read the latest version"; exit 1; }
+
+          behind=$([ "$forum" = "$latest" ] && echo false || echo true)
+          echo "Forum: $forum ($core). Latest: $latest. Forum behind: $behind" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "core=$core"; echo "branch=d-compat/$forum"; echo "behind=$behind"; } >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: forum
+    if: needs.forum.outputs.behind == 'true'
+    uses: discourse/.github/.github/workflows/discourse-plugin.yml@v1
+    with:
+      core_ref: ${{ needs.forum.outputs.core }}
+      # "Plugin Tests" already does these.
+      skip_linting: true
+      skip_annotations: true
+
+  move:
+    needs: [forum, tests]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Point the forum's branch at the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.forum.outputs.branch }}
+        run: |
+          set -euo pipefail
+          ref="heads/$BRANCH"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/$ref" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/$ref" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          echo "$BRANCH -> $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
