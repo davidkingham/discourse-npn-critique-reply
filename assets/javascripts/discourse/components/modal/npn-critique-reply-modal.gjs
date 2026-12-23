@@ -305,6 +305,12 @@ function snapshotHasAnnotations(snapshot) {
   return countSnapshotAnnotations(snapshot) > 0;
 }
 
+// Where this page sits in the browser's history, if the browser knows. A
+// private window in Safari goes on naming the page that was loaded first.
+function historyIndex() {
+  const entry = window.navigation?.currentEntry;
+  return entry?.url === window.location.href ? entry.index : undefined;
+}
 
 export default class NpnCritiqueReplyModal extends Component {
   @service siteSettings;
@@ -1000,7 +1006,7 @@ export default class NpnCritiqueReplyModal extends Component {
   _asking = false;
   _leaving = false;
   _undoingBack = false;
-  _historyIndex = window.navigation?.currentEntry?.index;
+  _historyIndex = historyIndex();
 
   willDestroy() {
     this._voicePointerCapture?.capture.stop();
@@ -4572,14 +4578,17 @@ export default class NpnCritiqueReplyModal extends Component {
   // hears of it. Staying means returning to this page's own history entry,
   // or the next press of Back would skip a page. Forward, and a jump from
   // the browser's history list, arrive here too. A browser that doesn't
-  // tell its place in the history is taken to have gone one page back. So is
-  // a private window in Safari, which may go on naming a page it has left.
+  // tell its place in the history is taken to have gone one page back, unless
+  // the address is still, or again, this topic's.
   _undoBack() {
-    const entry = window.navigation?.currentEntry;
-    const steps =
-      this._historyIndex === undefined || entry?.url !== window.location.href
-        ? 1
-        : this._historyIndex - entry.index;
+    const index = historyIndex();
+    let steps;
+    if (this._historyIndex === undefined || index === undefined) {
+      const address = `${window.location.pathname}/`;
+      steps = address.startsWith(`${this.topic?.url}/`) ? 0 : 1;
+    } else {
+      steps = this._historyIndex - index;
+    }
     if (steps === 0) {
       return;
     }

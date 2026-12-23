@@ -246,10 +246,45 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
       await arriveAt(5);
       await click(STAY);
       assert.false(go.called, "Forward already led back while it asked");
+    } finally {
+      window.removeEventListener("popstate", router);
+      delete window.navigation.currentEntry;
+    }
+  });
 
-      await arriveAt(5, "https://example.com/the-page-it-left");
+  test("staying in a private Safari window", async function (assert) {
+    // It goes on naming the page that was loaded first.
+    const named = { index: 1, url: "https://example.com/latest" };
+    Object.defineProperty(window.navigation, "currentEntry", {
+      configurable: true,
+      value: named,
+    });
+    const go = sinon.stub(window.history, "go");
+    const router = () => this.changeRoute();
+    window.addEventListener("popstate", router);
+    const topic = { ...TOPIC, url: "/t/frosted-reeds/1" };
+
+    try {
+      await this.open({ topic, editingPost: { id: 3 } });
+      await fillIn(TEXT, "The reeds glow softly.");
+
+      await triggerEvent(window, "popstate");
       await click(STAY);
-      assert.deepEqual(go.lastCall?.args, [1], "Back in a private Safari window");
+      assert.deepEqual(go.lastCall?.args, [1], "Back to another page");
+      await triggerEvent(window, "popstate");
+
+      named.url = window.location.href;
+      await triggerEvent(window, "popstate");
+      await click(STAY);
+      assert.deepEqual(go.args, [[1], [1]], "Back to the page it names");
+      await triggerEvent(window, "popstate");
+
+      named.url = "https://example.com/latest";
+      topic.url = window.location.pathname;
+      await triggerEvent(window, "popstate");
+      await triggerEvent(window, "popstate");
+      await click(STAY);
+      assert.strictEqual(go.callCount, 2, "Back, and Forward again");
     } finally {
       window.removeEventListener("popstate", router);
       delete window.navigation.currentEntry;
