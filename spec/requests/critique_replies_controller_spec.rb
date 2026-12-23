@@ -49,6 +49,21 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
         expect(new_post.topic_id).to eq(topic.id)
       end
 
+      it "deletes the critic's own draft, and only when the critique is posted" do
+        store = DiscourseNpnCritiqueReply::DraftStore
+        [user, another_user].each do |critic|
+          store.save(user_id: critic.id, topic_id: topic.id, payload: { "critique_text" => "x" })
+        end
+
+        post endpoint, params: { raw: "   " }
+        expect(store.exists?(user_id: user.id, topic_id: topic.id)).to eq(true)
+
+        post endpoint, params: { raw: valid_raw }
+        expect(response.status).to eq(200)
+        expect(store.exists?(user_id: user.id, topic_id: topic.id)).to eq(false)
+        expect(store.exists?(user_id: another_user.id, topic_id: topic.id)).to eq(true)
+      end
+
       it "rejects empty raw with 422 and does not create a post" do
         expect { post endpoint, params: { raw: "   " } }.not_to(
           change { Post.count },

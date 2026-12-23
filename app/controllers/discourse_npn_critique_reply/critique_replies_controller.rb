@@ -56,6 +56,9 @@ module DiscourseNpnCritiqueReply
       attach_processing_example(post, params[:processing_example], topic: topic)
       attach_voice_note(post, params[:voice_note])
 
+      # The workspace deletes its draft too, but only if it is still open.
+      DraftStore.delete(user_id: current_user.id, topic_id: topic.id)
+
       render json: {
         success: true,
         post: {
