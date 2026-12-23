@@ -68,6 +68,19 @@ module DiscourseNpnCritiqueReply
       raise
     end
 
+    # PUT /npn-critique-reply/topics/:topic_id/draft/view
+    #
+    # The critic changed only what is on screen. That is kept with the draft
+    # whose `version` they have, and never replaces another one: by now they may
+    # have written more on another device.
+    def update_view
+      draft = { user_id: current_user.id, topic_id: @topic.id }
+      view = params.permit(view: {}).require(:view).to_h
+      view = DraftNormalizer.normalize(view, **draft)
+      DraftStore.save_view(**draft, version: params[:version].to_s, view: view)
+      render json: success_json
+    end
+
     # DELETE /npn-critique-reply/topics/:topic_id/draft
     #
     # With `keys`, for a critique that was posted: only the draft with its

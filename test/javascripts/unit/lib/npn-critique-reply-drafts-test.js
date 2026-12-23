@@ -252,6 +252,58 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
     assert.strictEqual(this.saves.length, 2, "unless that isn't known");
   });
 
+  test("a change of the view alone never sends the words", async function (assert) {
+    const views = [];
+    let status = 200;
+    pretender.put(
+      "/npn-critique-reply/topics/1/draft/view.json",
+      ({ requestBody }) => {
+        views.push(JSON.parse(requestBody));
+        return response(status, { success: "OK" });
+      }
+    );
+    const look = (index) => {
+      this.draft.selected_image_index = index;
+      return this.autosaver.flush();
+    };
+    this.draft.selected_image_index = 0;
+    this.autosaver.loaded({ ...this.draft }, "a.1");
+
+    await look(2);
+    await this.autosaver.flush();
+    assert.strictEqual(views.length, 1);
+    assert.strictEqual(views[0].version, "a.1");
+    assert.deepEqual(views[0].view, { selected_image_index: 2 });
+    assert.deepEqual(this.saves, []);
+    assert.deepEqual(this.statuses, [], "nothing to tell the critic");
+
+    status = 500;
+    await look(1);
+    assert.strictEqual(views.length, 2);
+    assert.deepEqual(this.saves, [], "nor when it fails");
+    assert.deepEqual(this.statuses, []);
+
+    this.answer = () => response({ draft: { version: "b.1" } });
+    this.write("Reeds and ice.");
+    await look(0);
+    assert.deepEqual(this.texts(), ["Reeds and ice."]);
+    assert.strictEqual(this.saves[0].selected_image_index, 0);
+
+    status = 200;
+    await look(2);
+    assert.strictEqual(views.at(-1).version, "b.1", "the draft saved last");
+    assert.strictEqual(this.saves.length, 1);
+
+    this.autosaver.forget();
+    await look(1);
+    assert.strictEqual(views.length, 3);
+    assert.strictEqual(
+      this.saves.length,
+      2,
+      "all of it, when it isn't known what is stored"
+    );
+  });
+
   test("a change that is undone while its save is on the way", async function (assert) {
     this.autosaver.loaded({ ...this.draft });
     this.held = [];

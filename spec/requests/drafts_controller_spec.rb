@@ -300,6 +300,118 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     end
   end
 
+  describe "PUT /npn-critique-reply/topics/:topic_id/draft/view" do
+    let(:view_endpoint) { "/npn-critique-reply/topics/#{topic.id}/draft/view.json" }
+    let(:view) { { "selected_image_index" => 2, "active_writing_context" => "image" } }
+
+    def save(text, version)
+      put endpoint,
+          params: { draft: { overall_critique_text: text, version: version } },
+          as: :json
+      expect(response.status).to eq(200)
+    end
+
+    def look(version, view)
+      put view_endpoint, params: { view: view, version: version }, as: :json
+    end
+
+    def stored(user_id: user.id)
+      DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: user_id, topic_id: topic.id)
+    end
+
+    let(:here) { "0123456789abcdef.1" }
+    let(:elsewhere) { "fedcba9876543210.1" }
+
+    context "when signed in" do
+      before { sign_in(user) }
+
+      it "changes what is on screen and nothing else" do
+        freeze_time(3.days.ago) { save("The reeds glow.", here) }
+        before = stored
+
+        look(
+          here,
+          view.merge(
+            "ui" => {
+              "prompts_expanded" => true,
+            },
+            "overall_critique_text" => "Other words.",
+            "keys" => ["0123456789abcdef"],
+          ),
+        )
+        expect(response.status).to eq(200)
+        expect(stored).to eq(before.merge(view).merge("ui" => { "prompts_expanded" => true }))
+      end
+
+      it "leaves a draft alone that was saved again since" do
+        save("The reeds glow.", here)
+        save("The reeds glow, and the ice holds.", elsewhere)
+        before = stored
+
+        look(here, view)
+        expect(response.status).to eq(200)
+        expect(stored).to eq(before)
+      end
+
+      it "leaves a draft alone that is saved in this very moment" do
+        save("The reeds glow.", here)
+        store = DiscourseNpnCritiqueReply::DraftStore
+        store
+          .expects(:version_of)
+          .with do
+            newer = { "overall_critique_text" => "The ice holds." }
+            store.save(user_id: user.id, topic_id: topic.id, payload: newer)
+          end
+          .returns(here)
+
+        look(here, view)
+        expect(stored).to eq("overall_critique_text" => "The ice holds.")
+      end
+
+      it "doesn't bring a discarded draft back" do
+        save("The reeds glow.", here)
+        delete endpoint
+        look(here, view)
+        expect(response.status).to eq(200)
+        expect(stored).to eq(nil)
+      end
+
+      it "works for a draft from before there were versions" do
+        save("The reeds glow.", nil)
+        get endpoint
+        look(response.parsed_body["draft"]["version"], view)
+        expect(stored["selected_image_index"]).to eq(2)
+      end
+
+      it "takes nothing that isn't there or isn't allowed" do
+        save("The reeds glow.", here)
+        put view_endpoint, params: { version: here }, as: :json
+        expect(response.status).to eq(400)
+        look(here, view.merge("project_view" => "elsewhere", "ui" => { "other" => 1 }))
+        expect(stored).to include("project_view" => "wall", "ui" => {})
+      end
+
+      it "never reaches the draft of somebody else" do
+        save("The reeds glow.", here)
+        sign_in(other_user)
+        look(here, view)
+        expect(stored["selected_image_index"]).to eq(0)
+        expect(stored(user_id: other_user.id)).to eq(nil)
+      end
+
+      it "refuses a topic they can't see" do
+        topic.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
+        look(here, view)
+        expect(response.status).to eq(403)
+      end
+    end
+
+    it "is only for members" do
+      look(here, view)
+      expect(response.status).to eq(403)
+    end
+  end
+
   describe "DELETE /npn-critique-reply/topics/:topic_id/draft" do
     context "when signed in" do
       before { sign_in(user) }

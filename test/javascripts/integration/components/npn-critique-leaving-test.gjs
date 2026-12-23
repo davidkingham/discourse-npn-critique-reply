@@ -448,6 +448,7 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     };
     const URL = "/npn-critique-reply/topics/1/draft.json";
     const saved = [];
+    const views = [];
     pretender.get(URL, () =>
       response({
         draft: {
@@ -464,6 +465,13 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
       saved.push(JSON.parse(requestBody).draft);
       return response({ draft: {} });
     });
+    pretender.put(
+      "/npn-critique-reply/topics/1/draft/view.json",
+      ({ requestBody }) => {
+        views.push(JSON.parse(requestBody));
+        return response({ success: "OK" });
+      }
+    );
     const ways = {
       "the X": () => click(`${WORKSPACE} .modal-close`),
       Cancel: () => click(`${WORKSPACE}__cancel`),
@@ -488,6 +496,7 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await new Promise((resolve) => setTimeout(resolve, 1700));
     await click(`${WORKSPACE} .modal-close`);
     assert.deepEqual(saved, [], "staying open");
+    assert.deepEqual(views, []);
 
     await open();
     await fillIn(TEXT, "The reeds glow softly.");
@@ -499,8 +508,23 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await open();
     await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
     await click(`${WORKSPACE} .modal-close`);
-    assert.strictEqual(saved.length, 2, "another photograph is on screen");
+    assert.strictEqual(saved.length, 1, "another photograph is on screen");
+    assert.strictEqual(views.length, 1, "which is kept");
+    assert.strictEqual(views[0].version, "a.1");
+    assert.strictEqual(views[0].view.selected_image_index, 1);
+    assert.false("overall_critique_text" in views[0].view);
+
+    await open();
+    await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
+    await fillIn(TEXT, "The reeds glow at dawn.");
+    await click(`${WORKSPACE} .modal-close`);
+    assert.strictEqual(views.length, 1, "with new words, all of it is saved");
+    assert.strictEqual(saved.length, 2);
     assert.strictEqual(saved[1].selected_image_index, 1);
+    assert.strictEqual(
+      saved[1].overall_critique_text,
+      "The reeds glow at dawn."
+    );
     assert.deepEqual(saved[1].image_notes_by_image, { 1: "Strong line. [1]" });
     assert.strictEqual(saved[1].annotations.length, 1);
   });

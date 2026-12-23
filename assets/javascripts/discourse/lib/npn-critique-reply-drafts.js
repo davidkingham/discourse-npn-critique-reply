@@ -35,6 +35,23 @@ export const DRAFT_STATUS = Object.freeze({
   ERROR: "error",
 });
 
+// What a draft holds of the screen: what the critic looks at, and none of their
+// work. As VIEW_FIELDS in draft_normalizer.rb.
+const VIEW_FIELDS = [
+  "selected_image_index",
+  "active_writing_context",
+  "large_image_view",
+  "project_view",
+  "ui",
+];
+
+// The critic's work in a draft, without what is merely on screen.
+export function withoutView(payload) {
+  const work = { ...payload };
+  VIEW_FIELDS.forEach((field) => delete work[field]);
+  return work;
+}
+
 // The saves that are on their way, and the delete that has to follow them, by
 // topic. They outlive the workspace: a critique can be posted, and its topic
 // opened again, before a slow save arrives. Also the discards on their way.
@@ -105,6 +122,20 @@ async function sendSave(topicId, payload, leaving) {
     ignoreUnsent: false,
   });
   return response?.draft ?? null;
+}
+
+// Keeps what is on screen with the draft of this version, and leaves any other
+// draft alone.
+async function saveView(topicId, payload, version) {
+  const view = Object.fromEntries(
+    VIEW_FIELDS.map((field) => [field, payload[field]])
+  );
+  await ajax(`/npn-critique-reply/topics/${topicId}/draft/view.json`, {
+    type: "PUT",
+    data: JSON.stringify({ view, version }),
+    contentType: "application/json",
+    ignoreUnsent: false,
+  });
 }
 
 // A draft carries its text and its marks a second time, for workspaces older
@@ -181,7 +212,8 @@ function sendDelete(topicId, posted) {
 // single PUT after `DRAFT_AUTOSAVE_DEBOUNCE_MS` of silence.
 //
 // A payload that is stored already isn't sent again. By now the critic may have
-// written more on another device, or discarded the draft in another tab.
+// written more on another device, or discarded the draft in another tab. For the
+// same reason, a change of the view alone never sends the work again.
 //
 // `stamp(payload)` returns what else to save with it, once for every save.
 //
@@ -209,16 +241,16 @@ export class DraftAutosaver {
     // Saves can overlap: how many were started, and the newest that arrived.
     this._started = 0;
     this._arrived = 0;
-    // The payload that the server has from here, as JSON. Null when it may have
-    // another one.
+    // What the server has from here: the whole payload and the work in it, as
+    // JSON, and the version of the draft. Null when it may have something else.
     this._stored = null;
     // What the save for a page on its way out holds, until it is answered.
     this._leavingWith = null;
   }
 
   // `payload` is what the workspace holds right after its draft was loaded.
-  loaded(payload) {
-    this._stored = JSON.stringify(payload);
+  loaded(payload, version) {
+    this._remember(payload, version);
   }
 
   // The next save goes out even if nothing has changed.
@@ -274,6 +306,14 @@ export class DraftAutosaver {
     this._destroyed = true;
   }
 
+  _remember(payload, version) {
+    this._stored = {
+      json: JSON.stringify(payload),
+      work: JSON.stringify(withoutView(payload)),
+      version,
+    };
+  }
+
   async _flush({ leaving = false } = {}) {
     if (this._destroyed) {
       return null;
@@ -282,12 +322,18 @@ export class DraftAutosaver {
     if (!payload) {
       return null;
     }
-    const work = JSON.stringify(payload);
-    if (work === this._stored) {
+    const json = JSON.stringify(payload);
+    if (json === this._stored?.json) {
       return null;
     }
+    if (
+      this._stored?.version &&
+      JSON.stringify(withoutView(payload)) === this._stored.work
+    ) {
+      return this._flushView(payload, json);
+    }
     // A browser announces the leaving in up to three ways.
-    const leavingWith = leaving ? work : null;
+    const leavingWith = leaving ? json : null;
     if (leaving && leavingWith === this._leavingWith) {
       return null;
     }
@@ -312,7 +358,7 @@ export class DraftAutosaver {
           !discardsUnderway.has(this.topicId) &&
           !result?.posted
         ) {
-          this._stored = work;
+          this._remember(payload, result?.version);
         }
         this.onStatus(DRAFT_STATUS.SAVED, null, payload, result);
         if (turn < this._arrived) {
@@ -351,5 +397,21 @@ export class DraftAutosaver {
         this._leavingWith = null;
       }
     }
+  }
+
+  // Nothing is lost when this fails, so the critic isn't told.
+  async _flushView(payload, json) {
+    this._stored.json = json;
+    try {
+      await saveView(this.topicId, payload, this._stored.version);
+    } catch (error) {
+      recordPluginError(
+        "draft_view_save",
+        error,
+        { topicId: this.topicId },
+        "warn"
+      );
+    }
+    return null;
   }
 }

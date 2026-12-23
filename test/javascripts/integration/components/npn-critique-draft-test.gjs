@@ -34,6 +34,7 @@ const QUESTION = ".dialog-body";
 const YES = ".dialog-footer .btn-danger";
 const STAY = ".dialog-footer .btn-default";
 const URL = "/npn-critique-reply/topics/1/draft.json";
+const VIEW_URL = "/npn-critique-reply/topics/1/draft/view.json";
 
 const PHOTO = "/images/d-logo-sketch.png";
 const METADATA = {
@@ -392,6 +393,7 @@ module("Integration | Component | npn critique | draft", function (hooks) {
     });
     this.draft = {
       ...OLD_DRAFT,
+      version: "a.1",
       selected_image_version_key: "revision_9",
       image_notes_by_image: { 0: "Soft light.", 1: "Strong line." },
       annotations: [pin(1, 0), pin(2, 1)],
@@ -421,5 +423,20 @@ module("Integration | Component | npn critique | draft", function (hooks) {
       null,
       "the rotation went with the marks"
     );
+
+    // The draft on the server still has the marks, and the version that they
+    // belong to.
+    const views = [];
+    pretender.put(VIEW_URL, ({ requestBody }) => {
+      views.push(JSON.parse(requestBody).view);
+      return response({ success: "OK" });
+    });
+    const saves = this.saved.length;
+    await this.open();
+    await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
+    await click(CLOSE);
+    assert.strictEqual(this.saved.length, saves);
+    assert.strictEqual(views[0].selected_image_index, 1);
+    assert.false("selected_image_version_key" in views[0]);
   });
 });

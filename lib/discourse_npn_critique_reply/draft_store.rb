@@ -51,6 +51,20 @@ module DiscourseNpnCritiqueReply
       payload
     end
 
+    # Changes what is on screen in the draft of this version. Another one stays
+    # as it is, and so does the time when it was saved.
+    def save_view(user_id:, topic_id:, version:, view:)
+      row = find_row(user_id: user_id, topic_id: topic_id)
+      return if row.nil?
+
+      draft = PluginStore.cast_value(row.type_name, row.value)
+      return if version_of(draft) != version
+
+      draft.merge!(view.slice(*DraftNormalizer::VIEW_FIELDS))
+      # Not if it was saved again in this very moment.
+      PluginStoreRow.where(id: row.id, value: row.value).update_all(value: draft.to_json)
+    end
+
     def delete(user_id:, topic_id:)
       key = key_for(user_id: user_id, topic_id: topic_id)
       PluginStore.remove(PLUGIN_NAME, key)
@@ -65,11 +79,7 @@ module DiscourseNpnCritiqueReply
     # post. `version` is the draft it was opened with. An older workspace has
     # neither, and its drafts have no version.
     def delete_posted(user_id:, topic_id:, keys:, version:)
-      row =
-        PluginStoreRow.find_by(
-          plugin_name: PLUGIN_NAME,
-          key: key_for(user_id: user_id, topic_id: topic_id),
-        )
+      row = find_row(user_id: user_id, topic_id: topic_id)
       return if row.nil?
 
       draft = PluginStore.cast_value(row.type_name, row.value)
@@ -83,6 +93,13 @@ module DiscourseNpnCritiqueReply
 
       # Not if it was saved again in this very moment.
       PluginStoreRow.where(id: row.id, value: row.value).delete_all
+    end
+
+    def find_row(user_id:, topic_id:)
+      PluginStoreRow.find_by(
+        plugin_name: PLUGIN_NAME,
+        key: key_for(user_id: user_id, topic_id: topic_id),
+      )
     end
 
     # An older workspace saves without a version.

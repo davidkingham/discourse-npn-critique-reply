@@ -73,6 +73,16 @@ module DiscourseNpnCritiqueReply
       relationship_arrow
     ].freeze
 
+    # What a draft holds of the screen: what the critic looks at, and none of
+    # their work. As VIEW_FIELDS in npn-critique-reply-drafts.js.
+    VIEW_FIELDS = %w[
+      selected_image_index
+      active_writing_context
+      large_image_view
+      project_view
+      ui
+    ].freeze
+
     UI_ALLOWED_KEYS = %w[prompts_hidden prompts_expanded].freeze
 
     # Which writing context the textarea was last editing. The modal

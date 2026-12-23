@@ -18,5 +18,7 @@ DiscourseNpnCritiqueReply::Engine.routes.draw do
     get "/draft" => "drafts#show"
     put "/draft" => "drafts#update"
     delete "/draft" => "drafts#destroy"
+    # What is on screen, for a draft that is saved.
+    put "/draft/view" => "drafts#update_view"
   end
 end

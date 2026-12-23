@@ -43,7 +43,8 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   loaded, the critic tries again or starts fresh, and only then is anything
   saved over it. A draft that hasn't changed since it was loaded or saved isn't
   saved again: the critic may have written more on another device, or discarded
-  it there.
+  it there. When only the view has changed, like the photograph shown, only that
+  is saved, and only if the draft on the server is still the same one.
 - **Unfinished critiques**: while a member has a saved draft, one line on Home
   leads back into the one saved last, with one press. All of them are on the
   member's Drafts page, above Discourse's own, with the day each one is kept
@@ -261,6 +262,7 @@ Small engine mounted at `/` (`config/routes.rb`):
 | `POST /npn-critique-reply/topics/:topic_id/replies/settle` | What became of a critique whose answer got lost. |
 | `PUT  /npn-critique-reply/posts/:post_id/critique` | Reopen + update a posted critique (via `PostRevisor`). |
 | `GET/PUT/DELETE /npn-critique-reply/topics/:topic_id/draft` | Per-user/per-topic workspace draft CRUD. |
+| `PUT  /npn-critique-reply/topics/:topic_id/draft/view` | What is on screen, for the draft of a given version. |
 
 Post custom fields: `npn_visual_notes` (JSON annotation schema),
 `npn_processing_example`, `npn_critique_key`, `npn_critique_sent_digest` and

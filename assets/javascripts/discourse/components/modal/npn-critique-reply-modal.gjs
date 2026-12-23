@@ -120,6 +120,7 @@ import {
   DraftAutosaver,
   deleteDraft as deleteServerDraft,
   loadDraft as loadServerDraft,
+  withoutView,
 } from "../../lib/npn-critique-reply-drafts";
 import {
   ACTIONS as IMAGE_TRANSFORM_ACTIONS,
@@ -4426,14 +4427,7 @@ export default class NpnCritiqueReplyModal extends Component {
 
   // What the critique holds, without what is merely on screen.
   _workSnapshot(payload = this._buildDraftPayload()) {
-    return JSON.stringify({
-      ...payload,
-      selected_image_index: undefined,
-      active_writing_context: undefined,
-      large_image_view: undefined,
-      project_view: undefined,
-      ui: undefined,
-    });
+    return JSON.stringify(withoutView(payload));
   }
 
   _rememberSavedWork() {
@@ -10442,7 +10436,7 @@ export default class NpnCritiqueReplyModal extends Component {
         // Another tab or device may have changed it since the page loaded.
         this._broadcastDraftChanged(!!work);
       }
-      this._startWriting();
+      this._startWriting(work?.version);
     } catch (e) {
       giveUp();
       this._recordError(
@@ -10493,7 +10487,8 @@ export default class NpnCritiqueReplyModal extends Component {
     });
   }
 
-  _startWriting() {
+  // `version` is that of the draft that was loaded.
+  _startWriting(version) {
     // A press on a button took the focus, or the editor was locked for long
     // enough that a press on it went nowhere.
     const takeFocus =
@@ -10512,7 +10507,7 @@ export default class NpnCritiqueReplyModal extends Component {
         stamp: (payload) => this._postKeys.save(this._workSnapshot(payload)),
       });
       if (!this._changedSinceSave) {
-        this._autosaver.loaded(this._buildDraftPayload());
+        this._autosaver.loaded(this._buildDraftPayload(), version);
       }
       if (this.wouldLoseWork) {
         this._autosaver.schedule();
