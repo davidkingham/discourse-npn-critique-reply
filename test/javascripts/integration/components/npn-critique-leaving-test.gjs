@@ -8,6 +8,7 @@ import {
   triggerEvent,
   triggerKeyEvent,
   waitFor,
+  waitUntil,
 } from "@ember/test-helpers";
 import { module, test } from "qunit";
 import sinon from "sinon";
@@ -25,6 +26,7 @@ const QUESTION = ".dialog-body";
 const DISCARD = ".dialog-footer .btn-danger";
 const STAY = ".dialog-footer .btn-default";
 const OK = ".dialog-footer .btn-primary";
+const DISCARD_DRAFT = `${WORKSPACE}__discard-draft`;
 
 const METADATA = {
   image_versions: {
@@ -326,6 +328,94 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await click(`${WORKSPACE} .modal-close`);
     assert.dom(QUESTION).doesNotExist("the draft keeps the text");
     assert.dom(WORKSPACE).doesNotExist();
+  });
+
+  test("a new critique is saved as the page goes away", async function (assert) {
+    const saved = [];
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    pretender.get(URL, () => response({ draft: null }));
+    pretender.put(URL, ({ requestBody }) => {
+      saved.push(JSON.parse(requestBody).draft.overall_critique_text);
+      return response({ draft: {} });
+    });
+    const visibility = sinon.stub(document, "visibilityState");
+    const show = (state) => {
+      visibility.value(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const ways = {
+      "closing the tab": () => window.dispatchEvent(new Event("pagehide")),
+      "another app": () => show("hidden"),
+      "a warning first": () => {
+        const unload = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(unload);
+        assert.true(unload.defaultPrevented, "the browser still asks");
+      },
+    };
+
+    await this.open();
+    Object.values(ways)
+      .slice(0, 2)
+      .forEach((leave) => leave());
+    assert.deepEqual(saved, [], "an empty one isn't");
+
+    for (const [way, leave] of Object.entries(ways)) {
+      const text = `The reeds glow. ${way}`;
+      // Not the helper: that waits until the timer has saved it.
+      find(TEXT).value = text;
+      find(TEXT).dispatchEvent(new Event("input"));
+      leave();
+      await waitUntil(() => saved.length, { timeout: 500 });
+      assert.deepEqual(saved.splice(0), [text], way);
+      await settled();
+
+      show("visible");
+      show("hidden");
+      window.dispatchEvent(new Event("pagehide"));
+      await settled();
+      assert.deepEqual(saved, [], "and nothing goes over it once it is saved");
+    }
+
+    await click(`${WORKSPACE} .modal-close`);
+    saved.length = 0;
+    window.dispatchEvent(new Event("pagehide"));
+    assert.deepEqual(saved, [], "a closed workspace doesn't listen");
+  });
+
+  test("a discarded critique isn't saved as the page goes away", async function (assert) {
+    const calls = [];
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    let finishDelete;
+    pretender.get(URL, () =>
+      response({ draft: { overall_critique_text: "The reeds glow." } })
+    );
+    pretender.put(URL, () => {
+      calls.push("save");
+      return response({ draft: {} });
+    });
+    pretender.delete(URL, () => {
+      calls.push("delete");
+      return new Promise((resolve) => (finishDelete = resolve));
+    });
+
+    await this.open();
+    find(TEXT).value = "The reeds glow softly.";
+    find(TEXT).dispatchEvent(new Event("input"));
+    find(DISCARD_DRAFT).click();
+    await waitFor(OK);
+    find(OK).click();
+    await waitUntil(() => finishDelete);
+    window.dispatchEvent(new Event("pagehide"));
+    finishDelete(response({ success: true }));
+    await settled();
+    assert.deepEqual(calls, ["delete"]);
+
+    find(TEXT).value = "Quiet water.";
+    find(TEXT).dispatchEvent(new Event("input"));
+    window.dispatchEvent(new Event("pagehide"));
+    await waitUntil(() => calls.length === 2, { timeout: 500 });
+    assert.deepEqual(calls, ["delete", "save"], "new words are");
+    await settled();
   });
 
   test("a new critique asks when its draft can't be saved", async function (assert) {

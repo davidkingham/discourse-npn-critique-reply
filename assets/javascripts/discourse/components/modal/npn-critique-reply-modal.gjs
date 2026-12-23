@@ -1009,6 +1009,8 @@ export default class NpnCritiqueReplyModal extends Component {
     this._destroyed = true;
     this.router.off("routeWillChange", this, this._onRouteWillChange);
     window.removeEventListener("beforeunload", this._onBeforeUnload);
+    window.removeEventListener("pagehide", this._saveAsPageGoes);
+    document.removeEventListener("visibilitychange", this._onVisibilityChange);
     this._stopGuardingModal();
     // The workspace went away by itself (a save finished) with the
     // question still up. There is nothing left to answer.
@@ -1825,6 +1827,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
     this.router.on("routeWillChange", this, this._onRouteWillChange);
     window.addEventListener("beforeunload", this._onBeforeUnload);
+    window.addEventListener("pagehide", this._saveAsPageGoes);
+    document.addEventListener("visibilitychange", this._onVisibilityChange);
 
     // Docked experiment: keep the dragged panel height within the
     // current viewport. Without this, dragging the panel tall and then
@@ -4401,12 +4405,15 @@ export default class NpnCritiqueReplyModal extends Component {
   // Runs a restore that arrives late from the server, without it counting
   // as a change made by the critic.
   _restoreSavedWork(restore) {
-    const changed =
-      this._savedWork !== null && this._workSnapshot() !== this._savedWork;
+    const changed = this._changedSinceSave;
     restore();
     if (!changed) {
       this._rememberSavedWork();
     }
+  }
+
+  get _changedSinceSave() {
+    return this._savedWork !== null && this._workSnapshot() !== this._savedWork;
   }
 
   // Whether closing now throws something away: a take that isn't attached
@@ -4423,7 +4430,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     return (
       (!this.draftsEnabled && this.processingExampleUploading) ||
-      (this._savedWork !== null && this._workSnapshot() !== this._savedWork)
+      this._changedSinceSave
     );
   }
 
@@ -4600,8 +4607,24 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   _onBeforeUnload = (event) => {
+    this._saveAsPageGoes();
     if (this.wouldLoseWork) {
       event.preventDefault();
+    }
+  };
+
+  // Not when all is saved: another tab may have a newer draft by now.
+  // beforeunload leaves the request the most time to get out, but phones
+  // skip it, and may close a page that is out of sight without a word.
+  _saveAsPageGoes = () => {
+    if (!this._leaving && this._changedSinceSave) {
+      this._autosaver?.saveAsPageGoes();
+    }
+  };
+
+  _onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      this._saveAsPageGoes();
     }
   };
 
@@ -11237,6 +11260,8 @@ export default class NpnCritiqueReplyModal extends Component {
   async _performDiscardDraft() {
     const topicId = this.topic?.id;
     this._autosaver?.cancel?.();
+    // The work is given up: nothing may save it while the delete is on its way.
+    this._savedWork = null;
     // Broadcast immediately so sibling entry-points flip back to
     // "Start" copy without waiting for the DELETE round-trip.
     if (this.draftHasSaved) {
@@ -11323,6 +11348,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this.draftRestoreNotice = null;
     this.draftStatus = DRAFT_STATUS.IDLE;
     this.draftHasSaved = false;
+    this._rememberSavedWork();
     queueMicrotask(() => {
       this._restoringDraft = false;
     });

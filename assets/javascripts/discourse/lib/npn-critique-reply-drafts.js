@@ -15,12 +15,18 @@
 //
 // The store deliberately does NOT debounce loadDraft — restores need
 // to happen immediately on modal open. saveDraft is fired through a
-// per-topic debounce timer.
+// per-topic debounce timer, and once more as the page goes away.
 
 import { ajax } from "discourse/lib/ajax";
+import getURL from "discourse/lib/get-url";
+import Session from "discourse/models/session";
 import { recordPluginError } from "./npn-critique-reply-error-bus";
 
 export const DRAFT_AUTOSAVE_DEBOUNCE_MS = 1500;
+
+// Browsers refuse to finish a larger request once the page has gone (64 KB for
+// all of a page's requests together).
+const KEEPALIVE_MAX_BYTES = 60000;
 
 export const DRAFT_STATUS = Object.freeze({
   IDLE: "idle",
@@ -60,8 +66,10 @@ export async function loadDraft(topicId) {
 // (e.g. `draft[annotations][0][points][1][x_pct]`) through Rack with
 // quirks that varied across jQuery + Rails versions and caused
 // annotations to drop server-side. JSON has no such ambiguity.
-export async function saveDraft(topicId, payload) {
-  const save = sendSave(topicId, payload);
+//
+// `leaving` is for a page on its way out: the request outlives it.
+export async function saveDraft(topicId, payload, { leaving = false } = {}) {
+  const save = sendSave(topicId, payload, leaving);
   const saves = savesUnderway.get(topicId) ?? new Set();
   savesUnderway.set(topicId, saves.add(save));
   try {
@@ -71,11 +79,19 @@ export async function saveDraft(topicId, payload) {
   }
 }
 
-async function sendSave(topicId, payload) {
+async function sendSave(topicId, payload, leaving) {
   // Only waits when there is one: a page that closes sends its last save at
   // once or not at all.
   if (lateDeletes.has(topicId)) {
     await lateDeletes.get(topicId);
+  }
+  if (leaving && Session.currentProp("csrfToken")) {
+    const body = [payload, withoutCopies(payload)]
+      .map((draft) => JSON.stringify({ draft }))
+      .find((json) => new Blob([json]).size <= KEEPALIVE_MAX_BYTES);
+    if (body) {
+      return sendAsThePageGoes(draftEndpoint(topicId), body);
+    }
   }
   const response = await ajax(draftEndpoint(topicId), {
     type: "PUT",
@@ -86,6 +102,34 @@ async function sendSave(topicId, payload) {
     ignoreUnsent: false,
   });
   return response?.draft ?? null;
+}
+
+// A draft carries its text and its marks a second time, for workspaces older
+// than the fields that are read today. A long one is half the size without.
+function withoutCopies(payload) {
+  return { ...payload, critique_text: undefined, annotations: undefined };
+}
+
+// ajax() has no way to ask for this: a browser drops its requests with the page.
+async function sendAsThePageGoes(url, body) {
+  const response = await fetch(getURL(url), {
+    method: "PUT",
+    keepalive: true,
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": Session.currentProp("csrfToken"),
+      "X-Requested-With": "XMLHttpRequest",
+    },
+    body,
+  });
+  if (response.status === 403) {
+    // As ajax() does: the next save asks for a new token.
+    Session.currentProp("csrfToken", null);
+  }
+  if (!response.ok) {
+    throw new Error(`draft not saved: ${response.status}`);
+  }
+  return (await response.json()).draft ?? null;
 }
 
 // A save that is still on its way would bring the draft back, so another
@@ -135,6 +179,11 @@ export class DraftAutosaver {
     this._timer = null;
     this._cancels = 0;
     this._destroyed = false;
+    // Saves can overlap: how many were started, and the newest that arrived.
+    this._started = 0;
+    this._arrived = 0;
+    // What the save for a page on its way out holds, until it is answered.
+    this._leavingWith = null;
   }
 
   // Trigger a debounced save. Safe to call on every keystroke /
@@ -161,6 +210,14 @@ export class DraftAutosaver {
     return this._flush();
   }
 
+  // The page is closing, or out of sight and may never come back: there is no
+  // time to wait for the timer, or for a save that is on its way.
+  saveAsPageGoes() {
+    clearTimeout(this._timer);
+    this._timer = null;
+    this._flush({ leaving: true });
+  }
+
   // For a draft that is being deleted: a save that is still on its way
   // reports nothing anymore.
   cancel() {
@@ -176,7 +233,7 @@ export class DraftAutosaver {
     this._destroyed = true;
   }
 
-  async _flush() {
+  async _flush({ leaving = false } = {}) {
     if (this._destroyed) {
       return null;
     }
@@ -184,13 +241,26 @@ export class DraftAutosaver {
     if (!payload) {
       return null;
     }
+    // A browser announces the leaving in up to three ways.
+    const leavingWith = leaving ? JSON.stringify(payload) : null;
+    if (leaving && leavingWith === this._leavingWith) {
+      return null;
+    }
+    this._leavingWith = leavingWith;
+    const turn = ++this._started;
     const cancels = this._cancels;
     const isCurrent = () => !this._destroyed && cancels === this._cancels;
     this.onStatus(DRAFT_STATUS.SAVING);
     try {
-      const result = await saveDraft(this.topicId, payload);
+      const result = await saveDraft(this.topicId, payload, { leaving });
       if (isCurrent()) {
         this.onStatus(DRAFT_STATUS.SAVED, null, payload);
+        if (turn < this._arrived) {
+          // It may have replaced a newer one, so save what is there now.
+          this.schedule();
+        } else {
+          this._arrived = turn;
+        }
       }
       return result;
     } catch (error) {
@@ -207,10 +277,19 @@ export class DraftAutosaver {
         },
         "warn"
       );
-      if (isCurrent()) {
+      // Nothing is lost when a newer save arrived.
+      if (isCurrent() && turn > this._arrived) {
         this.onStatus(DRAFT_STATUS.ERROR, error);
+        if (leaving) {
+          // The page is still here, or came back. Save the ordinary way.
+          this.schedule();
+        }
       }
       return null;
+    } finally {
+      if (leaving && this._leavingWith === leavingWith) {
+        this._leavingWith = null;
+      }
     }
   }
 }

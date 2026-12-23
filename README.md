@@ -48,7 +48,9 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 - **Leaving with unsaved work**: an edit has no draft, so every way out of a
   changed one (the X, Escape, Cancel, Back, a link, another dialog) asks first,
   with Discourse's own question. A new critique saves its draft on the way out,
-  and asks only when that fails or while a voice note is being recorded.
+  and asks only when that fails or while a voice note is being recorded. It
+  also saves as the page closes or goes out of sight, since a phone may close a
+  tab without asking.
 - **Posting while recording** ends the voice note and includes it. If it can't
   be uploaded, the critique isn't posted, and the recorder says why.
 

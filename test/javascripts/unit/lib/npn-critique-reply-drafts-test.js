@@ -1,8 +1,13 @@
+import { waitUntil } from "@ember/test-helpers";
 import { setupTest } from "ember-qunit";
 import { module, test } from "qunit";
+import sinon from "sinon";
+import Session from "discourse/models/session";
 import pretender, { response } from "discourse/tests/helpers/create-pretender";
 import {
   deleteDraft,
+  DRAFT_STATUS,
+  DraftAutosaver,
   loadDraft,
   saveDraft,
 } from "discourse/plugins/discourse-npn-critique-reply/discourse/lib/npn-critique-reply-drafts";
@@ -50,5 +55,164 @@ module("Unit | Lib | npn critique | drafts", function (hooks) {
     assert.notStrictEqual((await loaded)?.text, "Old.");
     await saved;
     assert.deepEqual(server[1], { text: "New." });
+  });
+});
+
+module("Unit | Lib | npn critique | last save", function (hooks) {
+  setupTest(hooks);
+
+  hooks.beforeEach(function () {
+    Session.currentProp("csrfToken", "a-token");
+    this.fetch = sinon.spy(window, "fetch");
+    this.draft = { overall_critique_text: "Reeds." };
+    this.statuses = [];
+    this.saves = [];
+    // Each answer waits in `held` when the test wants to hold it back.
+    this.held = null;
+    this.answer = () => response({ draft: {} });
+
+    pretender.put("/npn-critique-reply/topics/1/draft.json", (request) => {
+      this.saves.push(JSON.parse(request.requestBody).draft);
+      const answer = this.answer(request);
+      return this.held
+        ? new Promise((resolve) => this.held.push(() => resolve(answer)))
+        : answer;
+    });
+    this.autosaver = new DraftAutosaver({
+      topicId: 1,
+      debounceMs: 10,
+      buildPayload: () => ({ ...this.draft }),
+      onStatus: (status) => this.statuses.push(status),
+    });
+    this.write = (text) => (this.draft.overall_critique_text = text);
+    this.texts = () => this.saves.map((draft) => draft.overall_critique_text);
+    this.status = (status) =>
+      waitUntil(() => this.statuses.at(-1) === status, {
+        timeoutMessage: `never ${status}`,
+      });
+  });
+
+  hooks.afterEach(function () {
+    this.autosaver.destroy();
+  });
+
+  test("goes out at once, and once, in a request that outlives the page", async function (assert) {
+    this.autosaver.schedule();
+    this.autosaver.saveAsPageGoes();
+    this.autosaver.saveAsPageGoes();
+    assert.true(this.fetch.calledOnce);
+    const [, options] = this.fetch.firstCall.args;
+    assert.true(options.keepalive);
+    assert.strictEqual(options.headers["X-CSRF-Token"], "a-token");
+
+    await this.status(DRAFT_STATUS.SAVED);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(this.texts(), ["Reeds."]);
+
+    this.write("Reeds and ice.");
+    this.autosaver.saveAsPageGoes();
+    await this.status(DRAFT_STATUS.SAVED);
+    assert.deepEqual(
+      this.texts(),
+      ["Reeds.", "Reeds and ice."],
+      "a page that comes back can leave again"
+    );
+  });
+
+  test("a long draft goes without its copies, a longer one the ordinary way", async function (assert) {
+    const text = "Reeds ".repeat(6000);
+    Object.assign(this.draft, {
+      overall_critique_text: text,
+      critique_text: text,
+      annotations_by_image: { 0: [{ id: "p1" }] },
+      annotations: [{ id: "p1" }],
+    });
+    this.autosaver.saveAsPageGoes();
+    await this.status(DRAFT_STATUS.SAVED);
+    assert.true(this.fetch.calledOnce);
+    assert.deepEqual(this.saves, [
+      {
+        overall_critique_text: text,
+        annotations_by_image: { 0: [{ id: "p1" }] },
+      },
+    ]);
+
+    this.write("Reeds ".repeat(11000));
+    this.autosaver.saveAsPageGoes();
+    await waitUntil(() => this.saves.length === 2);
+    assert.true(this.fetch.calledOnce, "a browser would refuse it");
+    assert.strictEqual(this.saves[1].critique_text, text, "nothing is left out");
+    await this.status(DRAFT_STATUS.SAVED);
+  });
+
+  test("a page that is still there tries again when it fails", async function (assert) {
+    pretender.get("/session/csrf", () => response({ csrf: "new-token" }));
+    const tokens = [];
+    this.answer = ({ requestHeaders }) => {
+      tokens.push(requestHeaders["X-CSRF-Token"]);
+      return tokens.length === 1
+        ? response(403, ["BAD CSRF"])
+        : response({ draft: {} });
+    };
+    this.autosaver.saveAsPageGoes();
+    await this.status(DRAFT_STATUS.SAVED);
+    assert.deepEqual(tokens, ["a-token", "new-token"]);
+  });
+
+  test("an older save that lands on top of it is replaced", async function (assert) {
+    this.held = [];
+    this.autosaver.flush();
+    await waitUntil(() => this.held.length === 1);
+    this.write("Reeds and ice.");
+    this.autosaver.saveAsPageGoes();
+    await waitUntil(() => this.held.length === 2);
+
+    const [older, newer] = this.held;
+    this.held = null;
+    newer();
+    await this.status(DRAFT_STATUS.SAVED);
+    older();
+    await waitUntil(() => this.saves.length === 3);
+    assert.strictEqual(this.texts().at(-1), "Reeds and ice.");
+    await this.status(DRAFT_STATUS.SAVED);
+  });
+
+  test("an older save that fails after it doesn't count", async function (assert) {
+    this.held = [];
+    this.answer = () => response(500, {});
+    this.autosaver.flush();
+    await waitUntil(() => this.held.length === 1);
+    this.answer = () => response({ draft: {} });
+    this.write("Reeds and ice.");
+    this.autosaver.saveAsPageGoes();
+    await waitUntil(() => this.held.length === 2);
+
+    const [older, newer] = this.held;
+    newer();
+    await this.status(DRAFT_STATUS.SAVED);
+    older();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.strictEqual(this.statuses.at(-1), DRAFT_STATUS.SAVED);
+    assert.strictEqual(this.saves.length, 2);
+  });
+
+  test("a draft deleted meanwhile stays deleted", async function (assert) {
+    let deletes = 0;
+    pretender.delete("/npn-critique-reply/topics/1/draft.json", () => {
+      deletes++;
+      return response({ success: true });
+    });
+    this.held = [];
+    this.autosaver.saveAsPageGoes();
+    await waitUntil(() => this.held.length === 1);
+    this.autosaver.cancel();
+    await deleteDraft(1);
+    assert.strictEqual(deletes, 1);
+
+    this.held.pop()();
+    await waitUntil(() => deletes === 2, {
+      timeoutMessage: "the save brings the draft back",
+    });
+    assert.strictEqual(deletes, 2);
   });
 });
