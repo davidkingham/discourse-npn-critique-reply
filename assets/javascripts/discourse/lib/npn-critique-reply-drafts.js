@@ -37,9 +37,10 @@ export const DRAFT_STATUS = Object.freeze({
 
 // The saves that are on their way, and the delete that has to follow them, by
 // topic. They outlive the workspace: a critique can be posted, and its topic
-// opened again, before a slow save arrives.
+// opened again, before a slow save arrives. Also the discards on their way.
 const savesUnderway = new Map();
 const lateDeletes = new Map();
+const discardsUnderway = new Map();
 
 function draftEndpoint(topicId) {
   return `/npn-critique-reply/topics/${topicId}/draft.json`;
@@ -50,6 +51,8 @@ function draftEndpoint(topicId) {
 // and re-throws on transport errors so callers can surface them.
 export async function loadDraft(topicId) {
   await lateDeletes.get(topicId);
+  // A draft that couldn't be discarded is still there.
+  await discardsUnderway.get(topicId)?.catch(() => {});
   const response = await ajax(draftEndpoint(topicId), {
     type: "GET",
     ignoreUnsent: false,
@@ -152,7 +155,17 @@ export async function deleteDraft(topicId, posted) {
       });
     lateDeletes.set(topicId, late);
   }
-  return !!(await sendDelete(topicId, posted))?.kept;
+  const sent = sendDelete(topicId, posted);
+  if (!posted) {
+    discardsUnderway.set(topicId, sent);
+  }
+  try {
+    return !!(await sent)?.kept;
+  } finally {
+    if (discardsUnderway.get(topicId) === sent) {
+      discardsUnderway.delete(topicId);
+    }
+  }
 }
 
 function sendDelete(topicId, posted) {
@@ -166,6 +179,9 @@ function sendDelete(topicId, posted) {
 // Per-topic debounce scheduler. The modal calls this on every
 // meaningful state change; we coalesce rapid successive calls into a
 // single PUT after `DRAFT_AUTOSAVE_DEBOUNCE_MS` of silence.
+//
+// A payload that is stored already isn't sent again. By now the critic may have
+// written more on another device, or discarded the draft in another tab.
 //
 // `stamp(payload)` returns what else to save with it, once for every save.
 //
@@ -193,8 +209,21 @@ export class DraftAutosaver {
     // Saves can overlap: how many were started, and the newest that arrived.
     this._started = 0;
     this._arrived = 0;
+    // The payload that the server has from here, as JSON. Null when it may have
+    // another one.
+    this._stored = null;
     // What the save for a page on its way out holds, until it is answered.
     this._leavingWith = null;
+  }
+
+  // `payload` is what the workspace holds right after its draft was loaded.
+  loaded(payload) {
+    this._stored = JSON.stringify(payload);
+  }
+
+  // The next save goes out even if nothing has changed.
+  forget() {
+    this._stored = null;
   }
 
   // Trigger a debounced save. Safe to call on every keystroke /
@@ -233,6 +262,7 @@ export class DraftAutosaver {
   // reports nothing anymore.
   cancel() {
     this._cancels++;
+    this.forget();
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
@@ -252,8 +282,12 @@ export class DraftAutosaver {
     if (!payload) {
       return null;
     }
+    const work = JSON.stringify(payload);
+    if (work === this._stored) {
+      return null;
+    }
     // A browser announces the leaving in up to three ways.
-    const leavingWith = leaving ? JSON.stringify(payload) : null;
+    const leavingWith = leaving ? work : null;
     if (leaving && leavingWith === this._leavingWith) {
       return null;
     }
@@ -261,6 +295,7 @@ export class DraftAutosaver {
     const turn = ++this._started;
     const cancels = this._cancels;
     const isCurrent = () => !this._destroyed && cancels === this._cancels;
+    this.forget();
     this.onStatus(DRAFT_STATUS.SAVING);
     try {
       const result = await saveDraft(
@@ -269,6 +304,16 @@ export class DraftAutosaver {
         { leaving }
       );
       if (isCurrent()) {
+        // Another save or a discard may still replace it, also one from before
+        // the workspace was opened again. A posted critique isn't stored.
+        if (
+          turn === this._started &&
+          !savesUnderway.get(this.topicId)?.size &&
+          !discardsUnderway.has(this.topicId) &&
+          !result?.posted
+        ) {
+          this._stored = work;
+        }
         this.onStatus(DRAFT_STATUS.SAVED, null, payload, result);
         if (turn < this._arrived) {
           // It may have replaced a newer one, so save what is there now.

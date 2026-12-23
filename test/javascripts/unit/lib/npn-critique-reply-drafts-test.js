@@ -57,6 +57,33 @@ module("Unit | Lib | npn critique | drafts", function (hooks) {
     assert.deepEqual(server[1], { text: "New." });
   });
 
+  test("a draft isn't loaded while it is being discarded", async function (assert) {
+    const url = "/npn-critique-reply/topics/1/draft.json";
+    let draft = { text: "Old." };
+    let answer;
+    pretender.get(url, () => response({ draft }));
+    pretender.delete(url, () => new Promise((resolve) => (answer = resolve)));
+    const answerWith = async (...args) => {
+      await waitUntil(() => answer);
+      answer(response(...args));
+      answer = null;
+    };
+
+    const refused = deleteDraft(1).catch(() => "refused");
+    const kept = loadDraft(1);
+    await answerWith(500, {});
+    assert.strictEqual(await refused, "refused");
+    assert.deepEqual(await kept, { text: "Old." }, "it is still there");
+
+    const discarded = deleteDraft(1);
+    const loaded = loadDraft(1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    draft = null;
+    await answerWith({ success: true });
+    await discarded;
+    assert.strictEqual(await loaded, null);
+  });
+
   test("another draft than the posted one stays", async function (assert) {
     const asked = [];
     pretender.delete("/npn-critique-reply/topics/1/draft.json", (request) => {
@@ -68,7 +95,7 @@ module("Unit | Lib | npn critique | drafts", function (hooks) {
   });
 });
 
-module("Unit | Lib | npn critique | last save", function (hooks) {
+module("Unit | Lib | npn critique | saving", function (hooks) {
   setupTest(hooks);
 
   hooks.beforeEach(function () {
@@ -204,6 +231,116 @@ module("Unit | Lib | npn critique | last save", function (hooks) {
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.strictEqual(this.statuses.at(-1), DRAFT_STATUS.SAVED);
     assert.strictEqual(this.saves.length, 2);
+  });
+
+  test("what is stored already isn't sent again", async function (assert) {
+    this.autosaver.loaded({ ...this.draft });
+    this.autosaver.schedule();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await this.autosaver.flush();
+    this.autosaver.saveAsPageGoes();
+    assert.deepEqual(this.texts(), [], "loaded");
+    assert.deepEqual(this.statuses, []);
+
+    this.write("Reeds and ice.");
+    await this.autosaver.flush();
+    await this.autosaver.flush();
+    assert.deepEqual(this.texts(), ["Reeds and ice."], "saved");
+
+    this.autosaver.forget();
+    await this.autosaver.flush();
+    assert.strictEqual(this.saves.length, 2, "unless that isn't known");
+  });
+
+  test("a change that is undone while its save is on the way", async function (assert) {
+    this.autosaver.loaded({ ...this.draft });
+    this.held = [];
+    this.write("Reeds and ice.");
+    this.autosaver.flush();
+    await waitUntil(() => this.held.length === 1);
+
+    this.write("Reeds.");
+    this.autosaver.flush();
+    await waitUntil(() => this.held.length === 2);
+    const [older, newer] = this.held;
+    this.held = null;
+    newer();
+    await this.status(DRAFT_STATUS.SAVED);
+    await this.autosaver.flush();
+    assert.deepEqual(
+      this.texts(),
+      ["Reeds and ice.", "Reeds.", "Reeds."],
+      "the older save can still replace it"
+    );
+    older();
+    await waitUntil(() => this.saves.length === 4);
+    await this.status(DRAFT_STATUS.SAVED);
+  });
+
+  test("what may not be stored is sent again", async function (assert) {
+    this.answer = () => response(500, {});
+    await this.autosaver.flush();
+    this.answer = () => response({ draft: { posted: { id: 3 } } });
+    await this.autosaver.flush();
+    this.answer = () => response({ draft: {} });
+    await this.autosaver.flush();
+    assert.strictEqual(this.saves.length, 3, "refused, and then posted");
+
+    this.autosaver.cancel();
+    await this.autosaver.flush();
+    assert.strictEqual(this.saves.length, 4, "deleted");
+  });
+
+  test("an older save counts for nothing when a newer one gets lost", async function (assert) {
+    this.held = [];
+    this.autosaver.flush();
+    await waitUntil(() => this.held.length === 1);
+    const [older] = this.held;
+    this.held = null;
+    this.write("Reeds and ice.");
+    this.answer = () => response(500, {});
+    await this.autosaver.flush();
+
+    this.write("Reeds.");
+    this.answer = () => response({ draft: {} });
+    older();
+    await this.status(DRAFT_STATUS.SAVED);
+    await this.autosaver.flush();
+    assert.deepEqual(this.texts(), ["Reeds.", "Reeds and ice.", "Reeds."]);
+  });
+
+  test("what an earlier workspace sent can still replace a save", async function (assert) {
+    const earlier = new DraftAutosaver({
+      topicId: 1,
+      buildPayload: () => ({ overall_critique_text: "Fog." }),
+    });
+    this.held = [];
+    const saving = earlier.flush();
+    await waitUntil(() => this.held.length === 1);
+    const [arrive] = this.held;
+    this.held = null;
+    await this.autosaver.flush();
+    await this.autosaver.flush();
+    assert.deepEqual(this.texts(), ["Fog.", "Reeds.", "Reeds."], "a save");
+    arrive();
+    await saving;
+
+    let discarded;
+    pretender.delete(
+      "/npn-critique-reply/topics/1/draft.json",
+      () => new Promise((resolve) => (discarded = resolve))
+    );
+    const discard = deleteDraft(1);
+    await waitUntil(() => discarded);
+    this.write("Reeds and ice.");
+    await this.autosaver.flush();
+    await this.autosaver.flush();
+    assert.strictEqual(this.saves.length, 5, "a discard");
+    discarded(response({ success: true }));
+    await discard;
+    await this.autosaver.flush();
+    await this.autosaver.flush();
+    assert.strictEqual(this.saves.length, 6, "neither");
   });
 
   test("a draft deleted meanwhile stays deleted", async function (assert) {

@@ -4487,7 +4487,8 @@ export default class NpnCritiqueReplyModal extends Component {
         // The answer to the save also tells whether the critique is posted.
         await this._saveDraftBeforeLeaving();
       } else if (!this._leaving) {
-        // Nothing to lose, but the draft also keeps what was on screen.
+        // Nothing to lose, but the draft also keeps what was on screen. If that
+        // hasn't changed either, nothing is sent (see DraftAutosaver).
         this._flushDraftBestEffort();
       }
       if (this._destroyed) {
@@ -4705,7 +4706,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  // Minimize the workspace: force-save the draft, hand the session to the
+  // Minimize the workspace: save the draft, hand the session to the
   // dock service, then close. Unlike a plain close, this AWAITS the save
   // and only minimizes on success — the dock must never claim "Draft
   // saved" unless it's true. On failure we keep the workspace open and
@@ -9673,6 +9674,8 @@ export default class NpnCritiqueReplyModal extends Component {
   // until it knows, and lets the critic write again after a while.
   async _settle() {
     this._unsettled = true;
+    // If it's posted, its draft went with it.
+    this._autosaver?.forget();
     const search = ++this._settling;
     this.statusMessage = i18n("npn_critique_reply.modal.checking_posted");
     const settled = this._untilSettled(search);
@@ -10508,6 +10511,9 @@ export default class NpnCritiqueReplyModal extends Component {
         buildPayload: () => (this._givenUp ? null : this._buildDraftPayload()),
         stamp: (payload) => this._postKeys.save(this._workSnapshot(payload)),
       });
+      if (!this._changedSinceSave) {
+        this._autosaver.loaded(this._buildDraftPayload());
+      }
       if (this.wouldLoseWork) {
         this._autosaver.schedule();
       }
@@ -11361,6 +11367,8 @@ export default class NpnCritiqueReplyModal extends Component {
     if (!entries || entries.size === 0) {
       return;
     }
+    // All of them at once: one that came later would look like a change made
+    // by the critic.
     for (const [imageIndex, transform] of entries) {
       // Record the transform so the per-image snapshot map and the
       // active-image getter both reflect it. _switchImage reads from
@@ -11370,6 +11378,8 @@ export default class NpnCritiqueReplyModal extends Component {
       } else {
         this._imageTransformsByImageIndex.set(imageIndex, { ...transform });
       }
+    }
+    for (const [imageIndex, transform] of entries) {
       // Rebake the original source. Fire-and-forget per image — the
       // tracked-Map update at the end is what triggers a re-render.
       try {

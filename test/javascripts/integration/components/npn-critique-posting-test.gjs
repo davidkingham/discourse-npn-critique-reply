@@ -619,7 +619,8 @@ module("Integration | Component | npn critique | posting", function (hooks) {
         pretender.put("/npn-critique-reply/topics/1/draft.json", () =>
           response({ draft: { posted: this.posted } })
         );
-        await this.write("The reeds glow.");
+        this.draft = { overall_critique_text: "The reeds glow." };
+        await this.open();
         find(POST).click();
         await this.message("post_unknown");
         await settled();

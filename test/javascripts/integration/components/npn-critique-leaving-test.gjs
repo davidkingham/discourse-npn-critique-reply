@@ -27,6 +27,7 @@ const DISCARD = ".dialog-footer .btn-danger";
 const STAY = ".dialog-footer .btn-default";
 const OK = ".dialog-footer .btn-primary";
 const DISCARD_DRAFT = `${WORKSPACE}__discard-draft`;
+const MINIMIZE = `${WORKSPACE}__minimize`;
 
 const METADATA = {
   image_versions: {
@@ -425,6 +426,114 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     saved.length = 0;
     window.dispatchEvent(new Event("pagehide"));
     assert.deepEqual(saved, [], "a closed workspace doesn't listen");
+  });
+
+  test("an untouched critique leaves its draft alone", async function (assert) {
+    const photograph = (index) => ({
+      index,
+      label: `Image ${index + 1}`,
+      url: "/images/d-logo-sketch.png",
+    });
+    const metadata = {
+      ...METADATA,
+      submission_images: [photograph(0), photograph(1)],
+    };
+    const pin = {
+      id: "p1",
+      kind: "pin",
+      number: 1,
+      x_pct: 40,
+      y_pct: 40,
+      image_index: 1,
+    };
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    const saved = [];
+    pretender.get(URL, () =>
+      response({
+        draft: {
+          version: "a.1",
+          overall_critique_text: "The reeds glow.\n\n* soft\n* quiet\n",
+          image_notes_by_image: { 1: "Strong line. [1]" },
+          annotations_by_image: { 1: [pin] },
+          image_transform: { rotation: 180 },
+          image_transforms_by_image: { 1: { rotation: 90 } },
+        },
+      })
+    );
+    pretender.put(URL, ({ requestBody }) => {
+      saved.push(JSON.parse(requestBody).draft);
+      return response({ draft: {} });
+    });
+    const ways = {
+      "the X": () => click(`${WORKSPACE} .modal-close`),
+      Cancel: () => click(`${WORKSPACE}__cancel`),
+      Minimize: () => click(MINIMIZE),
+      "another modal": () => {
+        this.modal.show(OtherModal);
+        return settled();
+      },
+      "a route change": () => this.changeRoute(),
+    };
+    const open = () => this.open({ metadata });
+
+    for (const [way, leave] of Object.entries(ways)) {
+      await open();
+      await leave();
+      assert.deepEqual(saved, [], way);
+      this.modal.close();
+      await settled();
+    }
+
+    await open();
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    await click(`${WORKSPACE} .modal-close`);
+    assert.deepEqual(saved, [], "staying open");
+
+    await open();
+    await fillIn(TEXT, "The reeds glow softly.");
+    await waitUntil(() => saved.length === 1, { timeout: 4000 });
+    await settled();
+    await click(`${WORKSPACE} .modal-close`);
+    assert.strictEqual(saved.length, 1, "saved before");
+
+    await open();
+    await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
+    await click(`${WORKSPACE} .modal-close`);
+    assert.strictEqual(saved.length, 2, "another photograph is on screen");
+    assert.strictEqual(saved[1].selected_image_index, 1);
+    assert.deepEqual(saved[1].image_notes_by_image, { 1: "Strong line. [1]" });
+    assert.strictEqual(saved[1].annotations.length, 1);
+  });
+
+  test("a discarded critique isn't there when it is opened at once", async function (assert) {
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    let draft = { overall_critique_text: "The reeds glow." };
+    let finishDelete;
+    pretender.get(URL, () => response({ draft }));
+    pretender.delete(URL, () => {
+      return new Promise((resolve) => {
+        finishDelete = () => {
+          draft = null;
+          resolve(response({ success: true }));
+        };
+      });
+    });
+
+    await this.open();
+    find(DISCARD_DRAFT).click();
+    await waitFor(OK);
+    find(OK).click();
+    await waitUntil(() => finishDelete);
+    find(`${WORKSPACE} .modal-close`).click();
+    await waitUntil(() => !find(WORKSPACE));
+
+    this.modal.show(NpnCritiqueReplyModal, {
+      model: { topic: TOPIC, metadata: METADATA },
+    });
+    await waitFor(TEXT);
+    finishDelete();
+    await settled();
+    assert.dom(TEXT).hasValue("");
   });
 
   test("a discarded critique isn't saved as the page goes away", async function (assert) {

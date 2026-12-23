@@ -41,7 +41,9 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   critic can write while the saved draft loads, and it goes in front of what
   they wrote. The image tools, posting and saving wait for it. If it can't be
   loaded, the critic tries again or starts fresh, and only then is anything
-  saved over it.
+  saved over it. A draft that hasn't changed since it was loaded or saved isn't
+  saved again: the critic may have written more on another device, or discarded
+  it there.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
   editing (`PostRevisor` under the hood). It can't be edited before its text
   has loaded; if that fails, the critic tries again.
