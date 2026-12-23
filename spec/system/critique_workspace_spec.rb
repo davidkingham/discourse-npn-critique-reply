@@ -112,6 +112,188 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css(".npn-critique-reply-modal__visual-notes-toolbar")
   end
 
+  context "when the photograph is hidden" do
+    let(:start) { ".topic-footer-main-buttons .npn-critique-reply-start" }
+    let(:editor) { ".npn-critique-reply-modal .d-editor-input" }
+    let(:edit) { "#post_2 .post-action-menu__npn-edit-critique" }
+
+    before do
+      critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:markdown])
+    end
+
+    def hide_photo = photo.hide!(PostActionType.types[:inappropriate])
+
+    # What Discourse does when a topic changes under an open page.
+    def reload_topic
+      page.execute_script(<<~JS)
+        const topic = Discourse.lookup("controller:topic").model;
+        topic.reload().then(() => document.body.classList.add("topic-reloaded"));
+      JS
+      expect(page).to have_css("body.topic-reloaded")
+    end
+
+    def more_actions = find("#post_2 .show-more-actions").click
+
+    # A note on the second photograph and one on a revision of the first.
+    def critique_with_notes
+      second, revision =
+        [[40, 30], [30, 40]].map do |width, height|
+          Fabricate(:image_upload, user: photographer, width:, height:)
+        end
+      topic.custom_fields.merge!(
+        "npn_submission_type" => "image_critique",
+        "npn_submission_schema_version" => 1,
+        "npn_original_primary_image_upload_id" => upload.id,
+        "npn_original_primary_image_url" => upload.url,
+        "npn_original_image_upload_ids" => [upload.id, second.id],
+        "npn_revision_images" => [
+          { "revision_number" => 1, "upload_id" => revision.id, "image_url" => revision.url },
+        ],
+      )
+      topic.save_custom_fields
+      critique = Fabricate(:post, topic:, user: critic, raw: <<~MD)
+        The light holds my eye.
+
+        ## Visual Notes for Revision 1
+
+        [1] The warmer sky helps.
+
+        ![marks](#{revision.short_url})
+
+        ## Visual Notes for Image 2
+
+        [2] This edge is bright.
+
+        ![marks](#{second.short_url})
+      MD
+      sources =
+        [
+          [revision, "revision_1", "[1] The warmer sky helps."],
+          [second, "image_1", "[2] This edge is bright."],
+        ].map.with_index do |(image, key, notes), index|
+          {
+            "image_index" => index,
+            "source" => {
+              "image_version_key" => key,
+              "source_upload_id" => image.id,
+            },
+            "visual_output" => {
+              "upload_id" => image.id,
+              "short_url" => image.short_url,
+            },
+            "notes" => notes,
+          }
+        end
+      critique.custom_fields["npn_visual_notes"] = {
+        "schema_version" => 2,
+        "overall_critique_text" => "The light holds my eye.",
+        "source" => sources[0]["source"],
+        "visual_output" => sources[0]["visual_output"],
+        "sources" => sources,
+        "annotations" =>
+          [[1, 0, 20, 30], [2, 1, 70, 60]].map do |number, image_index, x_pct, y_pct|
+            { "id" => "pin-#{number}", "kind" => "pin", number:, image_index:, x_pct:, y_pct: }
+          end,
+      }
+      critique.save_custom_fields
+      critique
+    end
+
+    def saved_notes(critique)
+      data = Post.find(critique.id).custom_fields["npn_visual_notes"]
+      [
+        data["sources"].map { |s| [s.dig("source", "image_version_key"), s["notes"]] },
+        data["annotations"].map { |a| a.values_at("number", "image_index", "x_pct", "y_pct") },
+      ]
+    end
+
+    it "keeps a draft until the photograph is shown again" do
+      visit topic.url
+      find(start).click
+      find(editor).fill_in(with: "The reeds glow.")
+      expect(page).to have_css(".npn-critique-reply-modal__draft-status--saved")
+      hide_photo
+
+      visit topic.url
+      expect(page).to have_css(".npn-critique-draft-waits")
+      expect(page).to have_no_css(".npn-critique-reply-start")
+      expect(page).to have_no_css(".npn-critique-reply-invitation-panel__start")
+
+      photo.reload.unhide!
+      visit topic.url
+      expect(page).to have_no_css(".npn-critique-draft-waits")
+      find(start).click
+      expect(page).to have_field(with: "The reeds glow.")
+    end
+
+    it "keeps the marks and notes of a posted critique" do
+      critique = critique_with_notes
+      before = saved_notes(critique)
+
+      visit topic.url
+      more_actions
+      expect(page).to have_css(edit)
+      hide_photo
+      reload_topic
+      expect(page).to have_no_css(edit)
+
+      visit topic.url
+      more_actions
+      expect(page).to have_no_css(edit)
+      find("#post_2 .post-action-menu__edit").click
+      find("#reply-control .d-editor-input").fill_in(
+        with: critique.raw.sub("The light", "The low light"),
+      )
+      find("#reply-control .save-or-cancel .create").click
+      expect(page).to have_css("#post_2 .cooked", text: "The low light holds my eye.")
+      expect(saved_notes(critique)).to eq(before)
+
+      photo.reload.unhide!
+      visit topic.url
+      more_actions
+      find(edit).click
+      expect(page).to have_field(with: "The low light holds my eye.")
+      expect(page).to have_no_css(".npn-critique-reply-modal__draft-notice")
+    end
+
+    it "keeps them when the workspace was open already" do
+      critique = critique_with_notes
+      before = saved_notes(critique)
+
+      visit topic.url
+      more_actions
+      find(edit).click
+      expect(page).to have_field(with: "The light holds my eye.")
+      hide_photo
+      reload_topic
+      find(editor).fill_in(with: "The low light holds my eye.")
+      find(".npn-critique-reply-modal__post").click
+
+      expect(page).to have_css("#post_2 .cooked", text: "The low light holds my eye.")
+      expect(saved_notes(critique)).to eq(before)
+    end
+
+    it "keeps the words when the topic closed under an open workspace" do
+      visit topic.url
+      find(start).click
+      find(editor).fill_in(with: "The reeds glow.")
+      expect(page).to have_css(".npn-critique-reply-modal__draft-status--saved")
+      PostDestroyer.new(photographer, photo).destroy
+
+      find(editor).fill_in(with: "The reeds glow at dawn.")
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_css(
+        ".npn-critique-reply-modal",
+        text: I18n.t("npn_critique_reply.errors.topic_closed"),
+      )
+      expect(page).to have_field(with: "The reeds glow at dawn.")
+      try_until_success do
+        draft = DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: critic.id, topic_id: topic.id)
+        expect(draft["critique_text"]).to eq("The reeds glow at dawn.")
+      end
+    end
+  end
+
   context "with a tall photo on a phone", mobile: true do
     fab!(:upload) { Fabricate(:image_upload, user: photographer, width: 600, height: 900) }
 

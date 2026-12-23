@@ -35,6 +35,12 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   display: none;
 }
 
+// In place of the button to a saved draft, while its photograph is hidden.
+.npn-critique-draft-waits {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .npn-footer-reply {
   display: inline-flex;
 

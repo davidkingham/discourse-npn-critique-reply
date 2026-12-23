@@ -145,6 +145,16 @@ after_initialize do
   # already-known type is a no-op in production.
   register_topic_custom_field_type("npn_revision_images", :json)
 
+  # The photograph's data and the workspace follow the first post's visibility,
+  # as Discourse does. The post is normally on the page already; only later
+  # pages look it up.
+  add_to_class(:topic_view_serializer, :npn_photograph_hidden?) do
+    return @npn_photograph_hidden if defined?(@npn_photograph_hidden)
+
+    post = object.posts.find(&:is_first_post?) || object.topic.first_post_with_deleted
+    @npn_photograph_hidden = post.blank? || post.user_deleted || !scope.can_see_post?(post)
+  end
+
   # Single topic view: expose a compact, normalized critique-reply metadata
   # object built from custom fields written by the discourse-npn-submissions
   # plugin. Returns nil when the topic has no recognised submission fields, so
@@ -153,7 +163,17 @@ after_initialize do
     :topic_view,
     DiscourseNpnCritiqueReply::SERIALIZED_KEY,
     include_condition: -> { SiteSetting.npn_critique_reply_enabled },
-  ) { DiscourseNpnCritiqueReply::TopicMetadataReader.read(object.topic) }
+  ) do
+    DiscourseNpnCritiqueReply::TopicMetadataReader.read(object.topic) unless npn_photograph_hidden?
+  end
+
+  # Tells the client to keep the workspace closed. Always there, so that a
+  # reload in place takes it back too.
+  add_to_serializer(
+    :topic_view,
+    :npn_critique_reply_photograph_hidden,
+    include_condition: -> { SiteSetting.npn_critique_reply_enabled },
+  ) { npn_photograph_hidden? }
 
   # What the group settings allow the current user. The browser can't work it
   # out: Discourse is taking the groups off its current user.
