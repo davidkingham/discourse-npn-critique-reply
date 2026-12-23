@@ -946,6 +946,18 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
       expect(response.status).to eq(200)
     end
 
+    it "remembers a key that posted nothing for an hour, and not again for each question" do
+      withdrawn = ->(key) { DiscourseNpnCritiqueReply::PostAttempt.withdrawn_key(user.id, key) }
+      settle(keys[0])
+      expect(Discourse.redis.ttl(withdrawn.call(keys[0]))).to be_within(60).of(1.hour.to_i)
+      Discourse.redis.expire(withdrawn.call(keys[0]), 60)
+      settle(keys[0])
+      expect(Discourse.redis.ttl(withdrawn.call(keys[0]))).to be <= 60
+
+      settle("a" * 41, "x" * 10_000)
+      expect(Discourse.redis.exists?(withdrawn.call("a" * 41))).to eq(false)
+    end
+
     it "keeps the keys to itself" do
       posted = press(keys[0])
       get "/t/#{topic.id}.json"

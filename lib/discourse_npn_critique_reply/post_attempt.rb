@@ -18,6 +18,10 @@ module DiscourseNpnCritiqueReply
     KEY_FORMAT = /\A[a-zA-Z0-9-]{16,40}\z/
     MAX_KEYS = 20
 
+    # How long a key without a post is refused. No request is on its way for
+    # longer than that.
+    WITHDRAWN_FOR = 1.hour
+
     module_function
 
     def clean_keys(keys)
@@ -65,7 +69,7 @@ module DiscourseNpnCritiqueReply
         Discourse.redis.set(
           withdrawn_key(user_id, key),
           post&.id.to_i,
-          ex: (post ? 30.days : 1.day).to_i,
+          ex: (post ? 30.days : WITHDRAWN_FOR).to_i,
           nx: post.nil?,
         )
       end
