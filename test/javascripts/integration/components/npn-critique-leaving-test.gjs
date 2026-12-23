@@ -463,6 +463,34 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await settled();
   });
 
+  test("a discarded critique isn't saved as the workspace closes", async function (assert) {
+    const calls = [];
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    let finishDelete;
+    pretender.get(URL, () =>
+      response({ draft: { overall_critique_text: "The reeds glow." } })
+    );
+    pretender.put(URL, () => {
+      calls.push("save");
+      return response({ draft: {} });
+    });
+    pretender.delete(URL, () => {
+      calls.push("delete");
+      return new Promise((resolve) => (finishDelete = resolve));
+    });
+
+    await this.open();
+    find(DISCARD_DRAFT).click();
+    await waitFor(OK);
+    find(OK).click();
+    await waitUntil(() => finishDelete);
+    find(`${WORKSPACE} .modal-close`).click();
+    await waitUntil(() => !find(WORKSPACE));
+    finishDelete(response({ success: true }));
+    await settled();
+    assert.deepEqual(calls, ["delete"]);
+  });
+
   test("a new critique asks when its draft can't be saved", async function (assert) {
     let online = false;
     const saved = [];

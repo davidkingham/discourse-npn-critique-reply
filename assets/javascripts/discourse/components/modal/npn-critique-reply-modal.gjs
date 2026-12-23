@@ -478,12 +478,14 @@ export default class NpnCritiqueReplyModal extends Component {
   //   _settling — counts up to call off a search for the post.
   //   _withoutVisualNotes — the latest press left them out.
   //   _discarding — a discard on its way, as a promise.
+  //   _givenUp — true until that discard is done: these words aren't saved.
   _postKeys = new PostKeys();
   @tracked _posted = null;
   _unsettled = false;
   _settling = 0;
   _withoutVisualNotes = false;
   _discarding = null;
+  _givenUp = false;
 
   // Preview Critique state. The primary footer action enters this
   // intermediate view before any post / update request fires, so the
@@ -10503,7 +10505,7 @@ export default class NpnCritiqueReplyModal extends Component {
         topicId: this.topic.id,
         onStatus: (status, _error, payload, saved) =>
           this._onDraftSaveStatus(status, payload, saved),
-        buildPayload: () => this._buildDraftPayload(),
+        buildPayload: () => (this._givenUp ? null : this._buildDraftPayload()),
         stamp: (payload) => this._postKeys.save(this._workSnapshot(payload)),
       });
       if (this.wouldLoseWork) {
@@ -10538,7 +10540,9 @@ export default class NpnCritiqueReplyModal extends Component {
       this.draftHasSaved = true;
       // With every save: core may have loaded the topic again since the last
       // one, from before there was a draft.
-      this._broadcastDraftChanged(true);
+      if (!saved?.posted) {
+        this._broadcastDraftChanged(true);
+      }
     }
     // Record save failures in the diagnostic history so a chain of
     // repeated autosave errors shows up in the next "Copy diagnostic"
@@ -11478,7 +11482,9 @@ export default class NpnCritiqueReplyModal extends Component {
     this._settling++;
     this._unsettled = false;
     this.errorMessage = null;
-    // The work is given up: nothing may save it while the delete is on its way.
+    // Nothing may save the work while the delete is on its way, and closing
+    // the workspace doesn't ask about it.
+    this._givenUp = true;
     this._savedWork = null;
     // Broadcast immediately so sibling entry-points flip back to
     // "Start" copy without waiting for the DELETE round-trip.
@@ -11497,6 +11503,7 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._destroyed) {
       return;
     }
+    this._givenUp = false;
     this._restoringDraft = true;
     // What comes next is another critique.
     this._posted = null;
