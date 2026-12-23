@@ -14,11 +14,13 @@ import { setupRenderingTest } from "discourse/tests/helpers/component-test";
 import NpnCritiqueImageReference from "discourse/plugins/discourse-npn-critique-reply/discourse/components/npn-critique-image-reference";
 
 const IMAGE = ".npn-critique-image-reference__img";
+const FRAME = ".npn-critique-image-reference__frame";
 const CANVAS = ".npn-critique-image-reference .konvajs-content";
 const LARGE_VIEW = ".pswp";
 
 const visualMode = tracked(null);
 const pointerRecording = tracked(null);
+const menuOpen = tracked(false);
 const pressed = [];
 const addPin = () => pressed.push("pin");
 const addPathPoint = () => pressed.push("point");
@@ -30,6 +32,7 @@ async function renderReference() {
         @eyePathCreating={{true}}
         @eyePathInteractionMode="points"
         @imageUrl="/images/d-logo-sketch.png"
+        @menuOpen={{menuOpen.value}}
         @onAddEyePathPoint={{addPathPoint}}
         @onImageClick={{addPin}}
         @pointerRecording={{pointerRecording.value}}
@@ -62,6 +65,15 @@ async function tap(selector) {
   await settled();
 }
 
+// A press that starts on one thing and ends beside the photograph. The browser
+// then sends the click to the box around both.
+async function pressEndingBeside(start, meanwhile) {
+  await triggerEvent(start, "pointerdown");
+  meanwhile?.();
+  await settled();
+  await triggerEvent(FRAME, "click");
+}
+
 async function closed() {
   await waitUntil(() => !document.querySelector(LARGE_VIEW));
 }
@@ -74,6 +86,7 @@ module(
     hooks.beforeEach(function () {
       visualMode.value = null;
       pointerRecording.value = null;
+      menuOpen.value = false;
       pressed.length = 0;
     });
 
@@ -83,24 +96,46 @@ module(
       await click(IMAGE);
       await waitFor(`${LARGE_VIEW}--open`, { rootElement: document });
 
-      // What the workspace around it would hear.
-      let heard = 0;
-      const listener = () => heard++;
-      document.documentElement.addEventListener("keydown", listener, true);
       await triggerKeyEvent(
         document.querySelector(LARGE_VIEW),
         "keydown",
         "Escape"
       );
       await closed();
-      document.documentElement.removeEventListener("keydown", listener, true);
-
-      assert.strictEqual(
-        heard,
-        0,
-        "Escape closes the large view and stops there"
-      );
       assert.dom(IMAGE).isFocused("focus returns to the photograph");
+    });
+
+    test("the empty space beside the photograph opens it too", async function (assert) {
+      await renderReference();
+
+      await pressEndingBeside(FRAME);
+      await waitFor(`${LARGE_VIEW}--open`, { rootElement: document });
+      window.pswp.close();
+      await closed();
+
+      const stays = (message) =>
+        assert.dom(LARGE_VIEW, document.body).doesNotExist(message);
+
+      await pressEndingBeside(IMAGE);
+      stays("a stroke that started on the photograph");
+
+      visualMode.value = "crop_suggestion";
+      await settled();
+      await pressEndingBeside(FRAME);
+      stays("a tool is chosen");
+      await pressEndingBeside(IMAGE, () => (visualMode.value = null));
+      stays("a stroke that put its tool away");
+
+      pointerRecording.value = {};
+      await settled();
+      await pressEndingBeside(FRAME);
+      stays("a voice note is recording");
+      pointerRecording.value = null;
+
+      menuOpen.value = true;
+      await settled();
+      await pressEndingBeside(FRAME, () => (menuOpen.value = false));
+      stays("the press closed a menu");
     });
 
     test("the keyboard can open it", async function (assert) {

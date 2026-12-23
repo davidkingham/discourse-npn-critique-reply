@@ -38,8 +38,9 @@ const PHASE_UPLOADING = "uploading";
 //                ended; whatever it returns is merged into the note
 //                handed to @onChange (the workspace uses this to attach
 //                the pointer timeline it captured alongside the audio)
-//   @onBusyChange  (busy) => void — true while a take is being recorded
-//                or uploaded, i.e. while closing would lose it
+//   @onBusyChange  (busy, finish) => void — true while a take is being
+//                recorded or uploaded, i.e. while closing would lose it.
+//                `finish()` ends the take as Stop does
 //   @capturesPointer   show the "your pointer is recorded too" hint
 //   @disabled    true while the parent is posting
 export default class NpnCritiqueVoiceRecorder extends Component {
@@ -77,7 +78,10 @@ export default class NpnCritiqueVoiceRecorder extends Component {
 
   set phase(phase) {
     this._phase = phase;
-    this.args.onBusyChange?.(this.isRecording || this.isUploading);
+    this.args.onBusyChange?.(
+      this.isRecording || this.isUploading,
+      this.stopRecording
+    );
   }
 
   get maxSeconds() {
@@ -196,8 +200,12 @@ export default class NpnCritiqueVoiceRecorder extends Component {
       }
       return;
     }
-    if (this._destroyed) {
+    // The answer about the microphone can come after Post was pressed.
+    if (this._destroyed || this.args.disabled) {
       stream.getTracks().forEach((track) => track.stop());
+      if (!this._destroyed) {
+        this.phase = PHASE_IDLE;
+      }
       return;
     }
 

@@ -9,7 +9,7 @@ import { DRAFT_CHANGED_EVENT } from "../components/modal/npn-critique-reply-moda
 // instance), and this service holds the small amount of session state the
 // dock needs to offer a "Resume Critique" affordance. The critique CONTENT
 // is never stored here — it lives in the server draft, which the reopened
-// modal restores via its existing `_initializeDraftSync` / `_restoreDraft`
+// modal restores via its existing `_loadWork` / `_restoreDraft`
 // path. So this service only tracks "is a critique minimized, for which
 // topic, and what was its save status / summary at minimize time".
 //

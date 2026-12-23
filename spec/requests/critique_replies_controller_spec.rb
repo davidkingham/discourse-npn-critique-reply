@@ -858,6 +858,36 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
         expect(stored["annotations"].length).to eq(2)
       end
 
+      it "refuses to replace a correction that was made in the meantime" do
+        opened = nil
+        put_update_from = ->(raw) do
+          put "/npn-critique-reply/posts/#{critique_reply.id}/critique.json",
+              params: { raw:, text_digest: opened, visual_notes: updated_visual_notes }.to_json,
+              headers: {
+                "CONTENT_TYPE" => "application/json",
+              }
+        end
+        SiteSetting.npn_critique_reply_enabled = true
+        get "/posts/#{critique_reply.id}.json"
+        opened = response.parsed_body["npn_critique_text_digest"]
+        expect(opened).to be_present
+
+        corrected = "#{critique_reply.raw} Corrected."
+        PostRevisor.new(critique_reply).revise!(Discourse.system_user, raw: corrected)
+        put_update_from.call(updated_raw)
+        expect(response.status).to eq(409)
+        expect(critique_reply.reload.raw).to eq(corrected)
+
+        get "/posts/#{critique_reply.id}.json"
+        opened = response.parsed_body["npn_critique_text_digest"]
+        put_update_from.call(updated_raw)
+        expect(response.status).to eq(200)
+        expect(critique_reply.reload.raw).to eq(updated_raw)
+
+        put_update_from.call(updated_raw)
+        expect(response.status).to eq(200), "the same update, sent again"
+      end
+
       it "rejects updates when the post has no existing npn_visual_notes" do
         plain_reply = Fabricate(:post, topic: critique_topic, user: author)
         put_update(plain_reply.id)

@@ -5,6 +5,7 @@ import {
   find,
   render,
   settled,
+  triggerEvent,
   triggerKeyEvent,
   waitFor,
 } from "@ember/test-helpers";
@@ -23,6 +24,7 @@ const TEXT = `${WORKSPACE} textarea`;
 const QUESTION = ".dialog-body";
 const DISCARD = ".dialog-footer .btn-danger";
 const STAY = ".dialog-footer .btn-default";
+const OK = ".dialog-footer .btn-primary";
 
 const METADATA = {
   image_versions: {
@@ -41,6 +43,12 @@ const TOPIC = {
   details: { can_create_post: true },
 };
 
+// What the browser reports when a request never gets through.
+function loseConnection(request) {
+  setTimeout(() => request.abort());
+  return new Promise(() => {});
+}
+
 const OtherModal = <template>
   <DModal class="other-modal" @closeModal={{@closeModal}} />
 </template>;
@@ -58,6 +66,7 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     });
     this.modal = getOwner(this).lookup("service:modal");
     this.router = getOwner(this).lookup("service:router");
+    this.dialog = getOwner(this).lookup("service:dialog");
 
     this.open = async (model) => {
       await render(
@@ -71,8 +80,8 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
       });
       await settled();
     };
-    this.edit = (post) =>
-      this.open({ editingPost: { id: 3, raw: "The reeds glow.", ...post } });
+    pretender.get("/posts/3.json", () => response({ raw: "The reeds glow." }));
+    this.edit = () => this.open({ editingPost: { id: 3 } });
 
     // What the router does when a link is followed.
     this.changeRoute = async () => {
@@ -89,6 +98,8 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     };
   });
 
+  hooks.afterEach(() => delete window.pswp);
+
   test("an edit without changes closes without a question", async function (assert) {
     await this.edit();
     const transition = await this.changeRoute();
@@ -100,8 +111,7 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
   });
 
   test("text that arrives late is not a change", async function (assert) {
-    pretender.get("/posts/3.json", () => response({ raw: "The reeds glow." }));
-    await this.edit({ raw: undefined });
+    await this.edit();
     assert.dom(TEXT).hasValue("The reeds glow.");
 
     await click(`${WORKSPACE} .modal-close`);
@@ -152,6 +162,117 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await click(DISCARD);
     assert.dom(WORKSPACE).doesNotExist("discarding closes the workspace");
     assert.true(transition.retry.calledOnce, "and goes where the link went");
+  });
+
+  test("another message in place of the question", async function (assert) {
+    await this.edit();
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(`${WORKSPACE} .modal-close`);
+
+    this.dialog.alert("The site has a message.");
+    await settled();
+    assert.dom(QUESTION).hasText("The site has a message.");
+    await click(OK);
+    assert.dom(TEXT).hasValue("The reeds glow softly.", "it counts as staying");
+
+    for (const [way, leave] of Object.entries({
+      "the X": () => click(`${WORKSPACE} .modal-close`),
+      Cancel: () => click(`${WORKSPACE}__cancel`),
+      "a route change": () => this.changeRoute(),
+    })) {
+      await leave();
+      assert.dom(QUESTION).exists(`${way} asks again`);
+      await click(STAY);
+    }
+
+    this.dialog.alert("The site has a message.");
+    await settled();
+    await triggerKeyEvent(document.body, "keydown", "Escape");
+    assert.dom(QUESTION).doesNotExist("Escape closes a message, and only that");
+    assert.dom(TEXT).hasValue("The reeds glow softly.");
+  });
+
+  test("Escape closes the topic's large view first", async function (assert) {
+    await this.edit();
+    await fillIn(TEXT, "The reeds glow softly.");
+
+    window.pswp = { close: sinon.spy(() => delete window.pswp) };
+    const { close } = window.pswp;
+    await triggerKeyEvent(document.body, "keydown", "Escape");
+    assert.true(close.calledOnce, "the view goes");
+    assert.dom(QUESTION).doesNotExist("nothing asks behind it");
+
+    await triggerKeyEvent(document.body, "keydown", "Escape");
+    assert.dom(QUESTION).exists("the next Escape is for the workspace");
+  });
+
+  test("staying returns to the page's own place in the history", async function (assert) {
+    const at = (index) =>
+      Object.defineProperty(window.navigation, "currentEntry", {
+        configurable: true,
+        value: { index },
+      });
+    const go = sinon.stub(window.history, "go");
+    // The router hears of Back and Forward inside the browser's own event.
+    const router = () => this.changeRoute();
+    window.addEventListener("popstate", router);
+    const arriveAt = async (index) => {
+      at(index);
+      await triggerEvent(window, "popstate");
+    };
+
+    try {
+      at(5);
+      await this.edit();
+      await fillIn(TEXT, "The reeds glow softly.");
+
+      for (const [way, index, steps] of [
+        ["Back", 4, 1],
+        ["Forward", 6, -1],
+        ["two pages back", 3, 2],
+      ]) {
+        await arriveAt(index);
+        assert.dom(QUESTION).exists(`${way} asks`);
+        await click(STAY);
+        assert.deepEqual(go.lastCall?.args, [steps], way);
+        await arriveAt(5);
+        assert.dom(QUESTION).doesNotExist("returning doesn't ask");
+      }
+    } finally {
+      window.removeEventListener("popstate", router);
+      delete window.navigation.currentEntry;
+    }
+  });
+
+  test("a save that loses its connection can be tried again", async function (assert) {
+    pretender.put("/npn-critique-reply/posts/3/critique", loseConnection);
+    await this.edit();
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(`${WORKSPACE}__post`);
+
+    assert.dom(`${WORKSPACE}__inline-message.--error`).exists("a message says so");
+    assert.dom(`${WORKSPACE}__post`).isEnabled();
+    assert.dom(TEXT).isEnabled().hasValue("The reeds glow softly.");
+  });
+
+  test("a tap on the photograph closes the Rotate and Flip menus", async function (assert) {
+    // The drawing tools are for staff and chosen groups.
+    getOwner(this).lookup(
+      "service:current-user"
+    ).npn_critique_reply_can_use_visual_notes = true;
+    await this.edit();
+
+    for (const name of ["rotate", "flip"]) {
+      const menu = `#npn-critique-reply-${name}-menu`;
+      await click(`#npn-critique-reply-${name}-trigger`);
+      // The menu starts to listen a frame after it opens.
+      await new Promise(requestAnimationFrame);
+      assert.dom(menu).exists();
+
+      // All that a tap sends while a tool is chosen.
+      await triggerEvent(".npn-critique-image-reference__img", "pointerup");
+      assert.dom(menu).doesNotExist(name);
+    }
   });
 
   test("saving an edit does not ask", async function (assert) {
@@ -205,5 +326,52 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await click(`${WORKSPACE} .modal-close`);
     assert.dom(QUESTION).doesNotExist("the draft keeps the text");
     assert.dom(WORKSPACE).doesNotExist();
+  });
+
+  test("a new critique asks when its draft can't be saved", async function (assert) {
+    let online = false;
+    const saved = [];
+    pretender.get("/npn-critique-reply/topics/1/draft.json", () =>
+      response({ draft: null })
+    );
+    pretender.put("/npn-critique-reply/topics/1/draft.json", (request) => {
+      if (!online) {
+        return loseConnection(request);
+      }
+      saved.push(JSON.parse(request.requestBody).draft.critique_text);
+      return response({ success: true });
+    });
+
+    await this.open();
+    await click(`${WORKSPACE} .modal-close`);
+    assert.dom(WORKSPACE).doesNotExist("an empty one just closes");
+
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    for (const [way, leave] of Object.entries({
+      "the X": () => click(`${WORKSPACE} .modal-close`),
+      Cancel: () => click(`${WORKSPACE}__cancel`),
+      "a route change": () => this.changeRoute(),
+    })) {
+      await leave();
+      assert.dom(QUESTION).exists(`${way} asks`);
+      await click(STAY);
+      assert.dom(TEXT).hasValue("The reeds glow.", `${way}: staying keeps it`);
+      assert.dom(`${WORKSPACE}__inline-message.--error`).exists("and says why");
+    }
+
+    online = true;
+    await fillIn(TEXT, "The reeds glow softly.");
+    await click(`${WORKSPACE} .modal-close`);
+    assert.dom(QUESTION).doesNotExist("back online, the draft keeps it");
+    assert.dom(WORKSPACE).doesNotExist();
+    assert.strictEqual(saved.at(-1), "The reeds glow softly.");
+
+    online = false;
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    await click(`${WORKSPACE} .modal-close`);
+    await click(DISCARD);
+    assert.dom(WORKSPACE).doesNotExist("discarding closes it");
   });
 });

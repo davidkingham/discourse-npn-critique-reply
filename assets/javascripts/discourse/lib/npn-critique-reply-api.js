@@ -4,6 +4,10 @@ import { ajax } from "discourse/lib/ajax";
 // helper handles CSRF, JSON serialization, and X-CSRF-Token automatically,
 // so this file is mostly here to give callers a typed boundary and a
 // single place to update if the URL ever changes.
+//
+// `ignoreUnsent: false`, here and on the plugin's other saves and uploads:
+// otherwise the helper never settles when the connection drops, and the
+// workspace waits for the answer with its text locked.
 
 /**
  * Create a normal Discourse reply on the given topic.
@@ -56,7 +60,24 @@ export function postCritique(
     contentType: "application/json",
     processData: false,
     dataType: "json",
+    ignoreUnsent: false,
   });
+}
+
+/**
+ * The text of a posted critique, for editing it. Throws when it doesn't
+ * come: an editor opened without it would replace the critique with
+ * whatever is written next.
+ *
+ * @param {number} postId
+ * @returns {Promise<Object>} the post, with its `raw`
+ */
+export async function loadPostText(postId) {
+  const post = await ajax(`/posts/${postId}.json`, { ignoreUnsent: false });
+  if (!post?.raw) {
+    throw new Error("The post came without its text");
+  }
+  return post;
 }
 
 /**
@@ -87,7 +108,8 @@ export function updateCritique(
   selectedImageVersionKey,
   visualNotes = null,
   processingExample = null,
-  voiceNote = null
+  voiceNote = null,
+  textDigest = null
 ) {
   // Note: BOTH `visual_notes` and `processing_example` are always
   // present in the update body. Distinguishing "key absent" (preserve
@@ -102,6 +124,9 @@ export function updateCritique(
     // Always present, like the two above: null clears the stored
     // `npn_voice_note` when the critic removed the recording.
     voice_note: voiceNote ?? null,
+    // Which text the workspace opened. The server refuses the update when the
+    // post has been changed since.
+    text_digest: textDigest ?? null,
   };
   return ajax(`/npn-critique-reply/posts/${postId}/critique`, {
     type: "PUT",
@@ -109,5 +134,6 @@ export function updateCritique(
     contentType: "application/json",
     processData: false,
     dataType: "json",
+    ignoreUnsent: false,
   });
 }

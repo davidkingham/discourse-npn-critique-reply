@@ -1513,13 +1513,14 @@ export function buildVisualAnnotationPayload({
   headImageIndex = 0,
   // Multi-image extension: when the submission has 2+ images and the
   // critic marked up more than one, the caller passes the remaining
-  // images here (image_index 1+). Each entry mirrors the per-kind
+  // images here. Each entry mirrors the per-kind
   // arrays plus { index, sourceUrl, sourceUploadId, sourceLabel,
   // visualUpload, imageTransform } describing where its annotations
   // live, what upload was just flattened for it, and any
-  // rotate/flip applied to its source. The primary (image_index 0)
-  // continues to use the top-level args so existing readers see the
-  // same `source` + `visual_output` they did before.
+  // rotate/flip applied to its source. A marked-up primary (image_index
+  // 0) continues to use the top-level args so existing readers see the
+  // same `source` + `visual_output` they did before. A primary with
+  // written notes alone comes in here, with its `selectedVersion`.
   additionalImages,
   // v2 separated-text fields. `overallCritiqueText` is the critic's
   // overall response to the photograph/series — NOT tied to any image,
@@ -1574,7 +1575,7 @@ export function buildVisualAnnotationPayload({
 
   if (Array.isArray(additionalImages) && additionalImages.length > 0) {
     for (const entry of additionalImages) {
-      if (!entry || typeof entry.index !== "number" || entry.index <= 0) {
+      if (!entry || typeof entry.index !== "number" || entry.index < 0) {
         continue;
       }
       const entryAnnotations = collectAnnotationsForImage(entry);
@@ -1585,7 +1586,7 @@ export function buildVisualAnnotationPayload({
         image_index: entry.index,
         source: normalizeSourceFromInputs({
           topic,
-          selectedVersion: {
+          selectedVersion: entry.selectedVersion ?? {
             key: `image_${entry.index}`,
             kind: "submission_image",
             label: entry.sourceLabel ?? null,

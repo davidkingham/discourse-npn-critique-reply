@@ -7,9 +7,9 @@
 // `npn_critique_reply_show_below_op` kill-switch ON TOP of this. That's
 // panel-specific and intentionally NOT included here.
 
-// Pipe-separated id lists (Discourse `list` / `group_list` settings
-// serialize as "1|2|3"). Positive integers only; tolerates empty/invalid.
-export function parseIdList(value) {
+// Pipe-separated id lists (Discourse `list` settings serialize as
+// "1|2|3"). Positive integers only; tolerates empty/invalid.
+function parseIdList(value) {
   if (!value) {
     return [];
   }
@@ -44,7 +44,8 @@ export function isCritiqueTopic({ topic, siteSettings } = {}) {
 // True when the current user may open the critique workspace for `topic`.
 // Mirrors the checks the footer button has always applied: feature on,
 // topic open + repliable, category allow-list (empty → require
-// `npn_critique_reply` metadata), and group allow-list (staff bypass).
+// `npn_critique_reply` metadata), and group allow-list (staff bypass; the
+// server decides, see plugin.rb).
 export function isCritiqueEligible({ topic, siteSettings, currentUser } = {}) {
   if (!topic) {
     return false;
@@ -63,15 +64,5 @@ export function isCritiqueEligible({ topic, siteSettings, currentUser } = {}) {
     return false;
   }
 
-  const allowedGroupIds = parseIdList(
-    siteSettings.npn_critique_reply_allowed_group_ids
-  );
-  if (allowedGroupIds.length > 0 && !currentUser?.staff) {
-    const userGroupIds = (currentUser?.groups ?? []).map((g) => g.id);
-    if (!allowedGroupIds.some((id) => userGroupIds.includes(id))) {
-      return false;
-    }
-  }
-
-  return true;
+  return !!currentUser?.npn_critique_reply_can_critique;
 }

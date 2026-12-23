@@ -45,6 +45,7 @@ export async function uploadProcessingExampleFile(file, filename) {
       data: formData,
       processData: false,
       contentType: false,
+      ignoreUnsent: false,
     });
   } catch (cause) {
     throw wrapProcessingExampleError("upload", cause);

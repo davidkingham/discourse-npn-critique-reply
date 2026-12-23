@@ -19,6 +19,14 @@
   white-space: nowrap;
 }
 
+// "Reply to Sarah" on a post (npn-reply-to-name-button.gjs). Core shows only an
+// icon here on phones and never wraps the row, so with the label the last
+// buttons slide out of sight. Let them move to a second line instead.
+nav.post-controls .actions:has(> .npn-reply-to-name.create) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 // The plugin-owned footer reply area (npn-critique-reply-footer-buttons.gjs).
 // While it is rendered, the native Reply button — a direct child of
 // `.topic-footer-main-buttons`, ours sit inside the outlet's span — is
@@ -766,8 +774,11 @@
     font-weight: 600;
     color: var(--primary);
     // Leave room so a long heading never runs under the top-right zoom
-    // control (see `&__zoom-button`).
+    // control (see `&__zoom-button`), nor the text below it.
     padding-right: 9em;
+    .npn-critique-reply-modal__optional-visual-notes > & {
+      min-height: 2rem;
+    }
   }
 
   // "Inspect detail" zoom control, pinned to the top-right of the Optional
@@ -1277,6 +1288,10 @@
     border-radius: var(--d-border-radius, 4px);
     overflow: hidden;
     max-height: clamp(380px, calc(60vh - 4em), 660px);
+
+    &.is-enlargeable {
+      cursor: zoom-in;
+    }
   }
 
   &__processing-example-large-img {
@@ -1286,10 +1301,6 @@
     height: auto;
     object-fit: contain;
     display: block;
-
-    &.is-enlargeable {
-      cursor: zoom-in;
-    }
 
     // Inside the image: the frame clips anything beyond its edge.
     &:focus-visible {
@@ -2646,6 +2657,51 @@
     &--image-outdated {
       background: var(--highlight-low);
     }
+    &--load-failed {
+      flex-shrink: 0;
+      margin: 0;
+      padding: 0.5em 1.5rem;
+      border-radius: 0;
+      background: var(--danger-low);
+      p {
+        margin: 0 0 0.5em;
+      }
+      @media (min-width: 721px) {
+        font-size: var(--font-0);
+      }
+    }
+  }
+
+  // Says that the saved work is on its way. It lies across the line under the
+  // header and takes no room: nothing may move under someone who is writing.
+  &__loading {
+    position: relative;
+    z-index: 3;
+    height: 0;
+    text-align: center;
+    pointer-events: none;
+
+    > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
+      padding: 0.25em 1em;
+      border-radius: 2em;
+      font-size: var(--font-down-1);
+      background: var(--secondary);
+      color: var(--primary);
+      box-shadow: var(--shadow-dropdown);
+      transform: translateY(-50%);
+    }
+  }
+
+  // What can't be used before then.
+  &__layout.--waiting {
+    // The left pane has no box of its own on a phone, so its children fade.
+    &[inert],
+    &:not([inert]) [inert] > * {
+      opacity: 0.5;
+    }
   }
 
   // Let footer buttons wrap on narrow viewports rather than overflow.
@@ -2987,9 +3043,9 @@
     }
   }
 
-  // No tool chosen: a press opens the photograph larger.
-  &.is-enlargeable &__img,
-  &.is-enlargeable &__konva-container {
+  // No tool chosen: a press opens the photograph larger, and so does the
+  // empty space beside it.
+  &.is-enlargeable &__frame {
     cursor: zoom-in;
   }
 
@@ -3159,8 +3215,6 @@
       position: static;
       inset: auto;
       margin: 0 auto;
-      width: 100%;
-      height: auto;
       max-height: 55vh;
     }
     // Overlays stay absolute on top of the (now flow-positioned) IMG.

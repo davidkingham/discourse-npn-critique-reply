@@ -12,11 +12,13 @@ import {
 import { module, test } from "qunit";
 import ModalContainer from "discourse/components/modal-container";
 import { setupRenderingTest } from "discourse/tests/helpers/component-test";
+import pretender, { response } from "discourse/tests/helpers/create-pretender";
 import NpnCritiqueReplyModal from "discourse/plugins/discourse-npn-critique-reply/discourse/components/modal/npn-critique-reply-modal";
 import NpnCritiqueProcessingExampleImage from "discourse/plugins/discourse-npn-critique-reply/discourse/components/npn-critique-processing-example-image";
 
 const WORKSPACE = ".npn-critique-reply-modal";
-const EXAMPLE = `${WORKSPACE}__processing-example-large-img`;
+const EXAMPLE_BOX = `${WORKSPACE}__processing-example-large`;
+const EXAMPLE = `${EXAMPLE_BOX}-img`;
 const PHOTOGRAPH = ".npn-critique-image-reference__img";
 const LARGE_VIEW = ".pswp";
 
@@ -76,6 +78,8 @@ module(
         npn_critique_reply_server_drafts_enabled: false,
       });
 
+      pretender.get("/posts/3.json", () => response(POST));
+
       await render(<template><ModalContainer /></template>);
       getOwner(this)
         .lookup("service:modal")
@@ -83,7 +87,7 @@ module(
           model: { topic: TOPIC, metadata: METADATA, editingPost: POST },
         });
       await settled();
-      await waitFor(`${EXAMPLE}.is-enlargeable`);
+      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`);
 
       await click(EXAMPLE);
       assert.strictEqual(await openedImage(), EXAMPLE_URL);
@@ -91,6 +95,14 @@ module(
       await close();
       assert.dom(WORKSPACE).exists("Escape closes only the large view");
       assert.dom(EXAMPLE).isFocused("focus returns to the example");
+
+      await click(EXAMPLE_BOX);
+      assert.strictEqual(
+        await openedImage(),
+        EXAMPLE_URL,
+        "so does the empty space beside it"
+      );
+      await close();
 
       const [photograph] = document.querySelectorAll(
         `${WORKSPACE}__large-image-view button`
@@ -116,7 +128,7 @@ module(
           />
         </template>
       );
-      await waitFor(`${EXAMPLE}.is-enlargeable`);
+      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`);
 
       assert.dom(EXAMPLE).hasAttribute("role", "button");
       assert.dom(EXAMPLE).hasAttribute("tabindex", "0");
@@ -133,6 +145,7 @@ module(
       recording.value = {};
       await settled();
       await click(EXAMPLE);
+      await click(EXAMPLE_BOX);
 
       assert.dom(EXAMPLE).doesNotHaveAttribute("role");
       assert.dom(LARGE_VIEW, document.body).doesNotExist();

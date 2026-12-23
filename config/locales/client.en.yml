@@ -531,6 +531,10 @@ en:
         # the export/upload pipeline fails.
         post_without_visual_notes: "Post without visual notes"
         continue_without_visual_notes: "Continue without visual notes"
+        # Asked before that link takes the visual notes off a critique that
+        # is already posted.
+        remove_visual_notes_confirm: "This removes the visual notes already in your critique. Update it without them?"
+        remove_visual_notes_yes: "Remove visual notes"
         # Self-service diagnostic copy. The error banner shows a small
         # "Copy diagnostic" button on every failure that snapshots
         # pipeline state, browser info, server response, etc. into a
@@ -559,10 +563,25 @@ en:
           discard_confirm_no: "Cancel"
           # Notice rendered above the workspace when the saved draft
           # referenced an image version that's no longer available.
-          image_version_missing: "This draft was started from an image version that is no longer available, so visual notes were not restored."
+          image_version_missing: "This draft was started from an image version that is no longer available, so the marks you made on that image were not restored."
           # Notice when the saved draft's image version still exists but
           # a newer revision is available since the draft was started.
           image_version_outdated: "This draft was started on %{label}. A newer revision is available."
+
+        # A posted critique was changed with Discourse's own editor, in a way
+        # that the workspace can't fully show.
+        unplaced_changes: "This critique was changed outside the workspace, and not every change fits in here. Words without a place are at the end of your overall critique. Marks or recordings that were taken out are still here. Please check it before you update."
+
+        # While the workspace gets the saved work: the draft of a new
+        # critique, or the text of a posted one. Shown only when that is slow
+        # or fails, whether or not there is a draft.
+        loading:
+          draft: "Checking for a saved draft. You can write."
+          critique: "Loading your critique…"
+          draft_failed: "Couldn't check for a saved draft, so nothing you write is saved yet. Check your connection and try again. Starting fresh replaces any draft you have."
+          critique_failed: "Couldn't load your critique, so you can't edit it yet. Nothing in it has changed. Check your connection and try again."
+          try_again: "Try again"
+          start_fresh: "Start fresh"
 
         submission_types:
           image_critique: "Image Critique"
