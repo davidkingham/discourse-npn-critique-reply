@@ -72,6 +72,9 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
         topic.update!(closed: true)
         post endpoint, params: { raw: valid_raw }
         expect(response.status).to eq(403)
+        expect(response.parsed_body["errors"]).to contain_exactly(
+          I18n.t("npn_critique_reply.errors.topic_closed"),
+        )
       end
 
       it "returns 403 on an archived topic for a non-staff user" do

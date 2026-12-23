@@ -11,6 +11,7 @@ import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
 import {
   isCritiqueEligible,
   isCritiqueTopic,
+  isPhotographHidden,
 } from "../lib/npn-critique-reply-eligibility.js";
 import { footerReplyLabelFor } from "../lib/npn-critique-reply-footer-labels.js";
 import {
@@ -142,6 +143,11 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
       return this._hasDraftOverride;
     }
     return !!this._topicValue("npn_critique_reply_has_draft");
+  }
+
+  // Their work is safe on the server, but there is no button to it for now.
+  get draftWaits() {
+    return this.hasDraft && isPhotographHidden(this.topic);
   }
 
   // Critics the author hasn't answered yet, `[{ username, name }]`. The
@@ -348,6 +354,11 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
   }
 
   <template>
+    {{#if this.draftWaits}}
+      <p class="npn-critique-draft-waits">
+        {{i18n "npn_critique_reply.footer.draft_waits"}}
+      </p>
+    {{/if}}
     {{#if this.takeover}}
       {{#if this.canReply}}
         <span class="npn-footer-reply npn-footer-reply--{{this.mode}}">

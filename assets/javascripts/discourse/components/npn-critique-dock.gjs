@@ -6,6 +6,7 @@ import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import { service } from "@ember/service";
 import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
+import { isPhotographHidden } from "../lib/npn-critique-reply-eligibility.js";
 import NpnCritiqueReplyModal from "./modal/npn-critique-reply-modal";
 
 // Composer transitions don't change the route or our tracked state, so we
@@ -91,6 +92,7 @@ export default class NpnCritiqueDock extends Component {
       ws.showDock &&
       !!ws.topicId &&
       this._currentTopicId === ws.topicId &&
+      !isPhotographHidden(ws.topic) &&
       !this._composerOpen
     );
   }

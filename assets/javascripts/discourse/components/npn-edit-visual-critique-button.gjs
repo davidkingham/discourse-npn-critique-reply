@@ -2,6 +2,7 @@ import Component from "@glimmer/component";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
 import DButton from "discourse/ui-kit/d-button";
+import { isPhotographHidden } from "../lib/npn-critique-reply-eligibility.js";
 import NpnCritiqueReplyModal from "./modal/npn-critique-reply-modal";
 
 // Post-menu button: "Edit Visual Critique".
@@ -41,7 +42,9 @@ export default class NpnEditVisualCritiqueButton extends Component {
     if (!post.can_edit) {
       return false;
     }
-    return true;
+    // Without the photograph and its versions, an update would lose the marks
+    // and notes that belong to them. The post's own edit button still works.
+    return !isPhotographHidden(post.topic);
   }
 
   @service modal;

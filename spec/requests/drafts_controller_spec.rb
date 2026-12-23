@@ -256,6 +256,16 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         expect(response.status).to eq(403)
       end
 
+      it "still updates a draft that is there when the topic closes" do
+        put endpoint, params: { draft: valid_payload }
+        topic.update!(closed: true)
+        words = "The last words before I noticed."
+        put endpoint, params: { draft: valid_payload.merge(critique_text: words) }
+        expect(response.status).to eq(200)
+        get endpoint
+        expect(response.parsed_body.dig("draft", "critique_text")).to eq(words)
+      end
+
       it "returns 404 when server drafts are disabled" do
         SiteSetting.npn_critique_reply_server_drafts_enabled = false
         put endpoint, params: { draft: valid_payload }

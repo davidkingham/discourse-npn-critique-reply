@@ -3,6 +3,7 @@ en:
     errors:
       empty_raw: "Write a critique before posting."
       cannot_reply: "You do not have permission to reply to this topic."
+      topic_closed: "This topic is closed at the moment, so your critique wasn't posted. Your words are still here, and you can post them if the topic opens again."
       create_failed: "Couldn't create that reply. Please try again."
       changed_meanwhile: "This critique was changed after you opened it, so your update wasn't saved. Copy your words, close the workspace and open the critique again."
   site_settings:

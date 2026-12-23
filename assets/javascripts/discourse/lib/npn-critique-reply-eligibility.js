@@ -7,6 +7,8 @@
 // `npn_critique_reply_show_below_op` kill-switch ON TOP of this. That's
 // panel-specific and intentionally NOT included here.
 
+import { get } from "@ember/object";
+
 // Pipe-separated id lists (Discourse `list` settings serialize as
 // "1|2|3"). Positive integers only; tolerates empty/invalid.
 function parseIdList(value) {
@@ -41,9 +43,15 @@ export function isCritiqueTopic({ topic, siteSettings } = {}) {
   return enabledCategoryIds.includes(topic.category_id);
 }
 
+// True while the current user can't see the topic's first post, because it is
+// hidden or its author deleted it. There is no photograph to work on then.
+export function isPhotographHidden(topic) {
+  return !!topic && !!get(topic, "npn_critique_reply_photograph_hidden");
+}
+
 // True when the current user may open the critique workspace for `topic`.
 // Mirrors the checks the footer button has always applied: feature on,
-// topic open + repliable, category allow-list (empty → require
+// topic open + repliable, photograph visible, category allow-list (empty → require
 // `npn_critique_reply` metadata), and group allow-list (staff bypass; the
 // server decides, see plugin.rb).
 export function isCritiqueEligible({ topic, siteSettings, currentUser } = {}) {
@@ -60,6 +68,9 @@ export function isCritiqueEligible({ topic, siteSettings, currentUser } = {}) {
     return false;
   }
 
+  if (isPhotographHidden(topic)) {
+    return false;
+  }
   if (!isCritiqueTopic({ topic, siteSettings })) {
     return false;
   }

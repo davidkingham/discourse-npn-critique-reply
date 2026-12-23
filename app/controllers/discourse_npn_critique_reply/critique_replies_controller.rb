@@ -31,7 +31,8 @@ module DiscourseNpnCritiqueReply
       # Explicit Guardian check gives a clean 403 with a friendly message;
       # PostCreator would also refuse, but with a less specific error.
       unless guardian.can_create_post_on_topic?(topic)
-        render_json_error I18n.t("npn_critique_reply.errors.cannot_reply"), status: 403
+        error = guardian.can_see?(topic) && topic.closed? ? "topic_closed" : "cannot_reply"
+        render_json_error I18n.t("npn_critique_reply.errors.#{error}"), status: 403
         return
       end
 

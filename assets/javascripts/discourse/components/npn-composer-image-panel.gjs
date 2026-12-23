@@ -9,7 +9,10 @@ import { trustHTML } from "@ember/template";
 import KeyValueStore from "discourse/lib/key-value-store";
 import lightbox from "discourse/lib/lightbox";
 import { i18n } from "discourse-i18n";
-import { isCritiqueTopic } from "../lib/npn-critique-reply-eligibility.js";
+import {
+  isCritiqueTopic,
+  isPhotographHidden,
+} from "../lib/npn-critique-reply-eligibility.js";
 
 const store = new KeyValueStore("npn-critique-reply_");
 const OPEN_KEY = "composer-image-open";
@@ -56,6 +59,7 @@ export function composerImageViews(topic, siteSettings) {
   if (
     !topic ||
     !siteSettings?.npn_critique_reply_composer_image_panel ||
+    isPhotographHidden(topic) ||
     !isCritiqueTopic({ topic, siteSettings })
   ) {
     return [];

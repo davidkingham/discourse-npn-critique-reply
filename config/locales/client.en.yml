@@ -103,6 +103,9 @@ en:
         respond_title: "Write one reply that mentions everyone you haven't answered yet, so each person gets a single notification"
         plain_reply: "or reply without mentions"
         plain_reply_title: "Post a normal reply to the topic"
+        # In place of the button to a saved draft, while the critic can't see
+        # the photograph.
+        draft_waits: "Your critique draft is saved. You can go on with it if the photograph is shown again."
 
       # Compact, single-action invitation panel rendered below the OP
       # on eligible critique topics. The panel is a second entry point

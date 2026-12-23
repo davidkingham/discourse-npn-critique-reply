@@ -11,7 +11,8 @@ module DiscourseNpnCritiqueReply
   #   • update/destroy additionally require can_create_post_on_topic? so
   #     a user can't accumulate drafts against a topic they can't reply
   #     to (we still allow #show on a now-closed topic so the user can
-  #     read what they already saved)
+  #     read what they already saved, and update a draft that is there:
+  #     a topic can close while the workspace is open)
   class DraftsController < ::ApplicationController
     requires_plugin DiscourseNpnCritiqueReply::PLUGIN_NAME
     requires_login
@@ -83,6 +84,10 @@ module DiscourseNpnCritiqueReply
 
     def ensure_can_reply
       return if guardian.can_create_post_on_topic?(@topic)
+      if action_name == "update" &&
+           DraftStore.exists?(user_id: current_user.id, topic_id: @topic.id)
+        return
+      end
       raise Discourse::InvalidAccess
     end
   end
