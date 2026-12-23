@@ -26,7 +26,7 @@ module DiscourseNpnCritiqueReply
     def show
       draft = DraftStore.fetch(user_id: current_user.id, topic_id: @topic.id)
       if draft
-        render json: { draft: draft }
+        render json: { draft: draft.merge("version" => DraftStore.version_of(draft)) }
       else
         render json: { draft: nil }
       end
@@ -44,8 +44,13 @@ module DiscourseNpnCritiqueReply
       payload = payload.to_unsafe_h if payload.respond_to?(:to_unsafe_h)
       normalized =
         DraftNormalizer.normalize(payload, topic_id: @topic.id, user_id: current_user.id)
-      saved = DraftStore.save(user_id: current_user.id, topic_id: @topic.id, payload: normalized)
-      render json: { draft: saved }
+      # A save can arrive after the critique it belongs to was posted.
+      if (post = find_post(normalized))
+        normalized["posted"] = PostAttempt.post_json(post)
+      else
+        DraftStore.save(user_id: current_user.id, topic_id: @topic.id, payload: normalized)
+      end
+      render json: { draft: normalized }
     rescue => e
       # Discourse's default error wrapper turns this into a generic 500
       # without a backtrace in development.log. Log the full class +
@@ -61,12 +66,31 @@ module DiscourseNpnCritiqueReply
     end
 
     # DELETE /npn-critique-reply/topics/:topic_id/draft
+    #
+    # With `keys`, for a critique that was posted: only the draft with its
+    # words goes, and `kept` tells whether there is another. Without them, the
+    # critic discards whatever is there.
     def destroy
-      DraftStore.delete(user_id: current_user.id, topic_id: @topic.id)
-      render json: { success: true }
+      draft = { user_id: current_user.id, topic_id: @topic.id }
+      keys = PostAttempt.clean_keys(params[:keys])
+      if keys.present?
+        DraftStore.delete_posted(**draft, keys: keys, version: params[:version])
+      else
+        DraftStore.delete(**draft)
+      end
+      render json: { success: true, kept: DraftStore.exists?(**draft) }
     end
 
     private
+
+    def find_post(draft)
+      post =
+        PostAttempt.find_post(
+          user_id: current_user.id,
+          keys: PostAttempt.clean_keys(DraftStore.key_of(draft["version"])),
+        )
+      post unless post && PostAttempt.deleted?(post)
+    end
 
     def find_topic
       @topic = Topic.find_by(id: params[:topic_id].to_i)

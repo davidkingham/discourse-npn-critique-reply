@@ -53,6 +53,13 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   tab without asking.
 - **Posting while recording** ends the voice note and includes it. If it can't
   be uploaded, the critique isn't posted, and the recorder says why.
+- **Losing the connection while posting**: the workspace asks the forum what
+  became of the critique, every few seconds until it answers. If it was posted,
+  the critic goes to it, or can update it if they have changed something since.
+  If it wasn't, they are told, and it won't be posted later either. Every press
+  of Post Critique has its own key, which the post keeps, so a critique isn't
+  posted twice and is never mistaken for another. A posted critique only takes
+  along the draft that it was written from (`PostAttempt`, `DraftStore`).
 
 The reply is created through the standard `PostCreator` / `PostRevisor` (no
 guardian skipping), so critiques are ordinary posts — nothing about reading,
@@ -236,12 +243,14 @@ Small engine mounted at `/` (`config/routes.rb`):
 | Route | Purpose |
 | --- | --- |
 | `POST /npn-critique-reply/topics/:topic_id/replies` | Create a critique reply (via `PostCreator`). |
+| `POST /npn-critique-reply/topics/:topic_id/replies/settle` | What became of a critique whose answer got lost. |
 | `PUT  /npn-critique-reply/posts/:post_id/critique` | Reopen + update a posted critique (via `PostRevisor`). |
 | `GET/PUT/DELETE /npn-critique-reply/topics/:topic_id/draft` | Per-user/per-topic workspace draft CRUD. |
 
 Post custom fields: `npn_visual_notes` (JSON annotation schema),
-`npn_processing_example`. `topic_view` serializer additions: `npn_critique_reply`
-(normalized submission metadata) and `npn_critique_reply_has_draft`.
+`npn_processing_example`, `npn_critique_key`, `npn_critique_sent_digest` and
+`npn_critique_update` (see `PostAttempt`). `topic_view` serializer additions:
+`npn_critique_reply` (normalized submission metadata) and `npn_critique_reply_has_draft`.
 
 ## Installation
 

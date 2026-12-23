@@ -134,11 +134,14 @@ async function sendAsThePageGoes(url, body) {
 
 // A save that is still on its way would bring the draft back, so another
 // delete follows it.
-export async function deleteDraft(topicId) {
+//
+// With `posted`, only the draft of that critique goes (see PostKeys). Resolves
+// true when another draft is there.
+export async function deleteDraft(topicId, posted) {
   const saves = [...(savesUnderway.get(topicId) ?? [])];
   if (saves.length) {
     const late = Promise.allSettled([lateDeletes.get(topicId), ...saves])
-      .then(() => sendDelete(topicId))
+      .then(() => sendDelete(topicId, posted))
       .catch((error) =>
         recordPluginError("draft_late_delete", error, { topicId }, "warn")
       )
@@ -149,32 +152,40 @@ export async function deleteDraft(topicId) {
       });
     lateDeletes.set(topicId, late);
   }
-  await sendDelete(topicId);
-  return true;
+  return !!(await sendDelete(topicId, posted))?.kept;
 }
 
-function sendDelete(topicId) {
-  return ajax(draftEndpoint(topicId), { type: "DELETE", ignoreUnsent: false });
+function sendDelete(topicId, posted) {
+  return ajax(draftEndpoint(topicId), {
+    type: "DELETE",
+    data: posted,
+    ignoreUnsent: false,
+  });
 }
 
 // Per-topic debounce scheduler. The modal calls this on every
 // meaningful state change; we coalesce rapid successive calls into a
 // single PUT after `DRAFT_AUTOSAVE_DEBOUNCE_MS` of silence.
 //
-// `onStatus(status, error?, payload?)` is invoked with the DRAFT_STATUS
+// `stamp(payload)` returns what else to save with it, once for every save.
+//
+// `onStatus(status, error?, payload?, answer?)` is invoked with the DRAFT_STATUS
 // strings above. The modal renders the small status indicator from those.
 // SAVED carries the payload that was saved, since the critic may have gone
-// on writing in the meantime.
+// on writing in the meantime, and the answer, whose `posted` is the post when
+// these words are in one already.
 export class DraftAutosaver {
   constructor({
     topicId,
     onStatus,
     buildPayload,
+    stamp,
     debounceMs = DRAFT_AUTOSAVE_DEBOUNCE_MS,
   }) {
     this.topicId = topicId;
     this.onStatus = onStatus || (() => {});
     this.buildPayload = buildPayload;
+    this.stamp = stamp;
     this.debounceMs = debounceMs;
     this._timer = null;
     this._cancels = 0;
@@ -252,9 +263,13 @@ export class DraftAutosaver {
     const isCurrent = () => !this._destroyed && cancels === this._cancels;
     this.onStatus(DRAFT_STATUS.SAVING);
     try {
-      const result = await saveDraft(this.topicId, payload, { leaving });
+      const result = await saveDraft(
+        this.topicId,
+        { ...payload, ...this.stamp?.(payload) },
+        { leaving }
+      );
       if (isCurrent()) {
-        this.onStatus(DRAFT_STATUS.SAVED, null, payload);
+        this.onStatus(DRAFT_STATUS.SAVED, null, payload, result);
         if (turn < this._arrived) {
           // It may have replaced a newer one, so save what is there now.
           this.schedule();

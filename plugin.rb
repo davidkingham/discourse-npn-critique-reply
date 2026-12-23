@@ -110,6 +110,7 @@ after_initialize do
   require_relative "lib/discourse_npn_critique_reply/processing_example_normalizer"
   require_relative "lib/discourse_npn_critique_reply/voice_note_normalizer"
   require_relative "lib/discourse_npn_critique_reply/posted_text"
+  require_relative "lib/discourse_npn_critique_reply/post_attempt"
   require_relative "lib/discourse_npn_critique_reply/unanswered_critics"
   require_relative "app/controllers/discourse_npn_critique_reply/critique_replies_controller"
   require_relative "app/controllers/discourse_npn_critique_reply/drafts_controller"

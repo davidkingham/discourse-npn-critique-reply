@@ -56,6 +56,16 @@ module("Unit | Lib | npn critique | drafts", function (hooks) {
     await saved;
     assert.deepEqual(server[1], { text: "New." });
   });
+
+  test("another draft than the posted one stays", async function (assert) {
+    const asked = [];
+    pretender.delete("/npn-critique-reply/topics/1/draft.json", (request) => {
+      asked.push(request.requestBody);
+      return response({ success: true, kept: true });
+    });
+    assert.true(await deleteDraft(1, { keys: ["a", "b"], version: "" }));
+    assert.deepEqual(asked, ["keys%5B%5D=a&keys%5B%5D=b&version="]);
+  });
 });
 
 module("Unit | Lib | npn critique | last save", function (hooks) {

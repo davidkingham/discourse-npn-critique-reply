@@ -5,6 +5,8 @@ en:
       cannot_reply: "You do not have permission to reply to this topic."
       topic_closed: "This topic is closed at the moment, so your critique wasn't posted. Your words are still here, and you can post them if the topic opens again."
       create_failed: "Couldn't create that reply. Please try again."
+      already_posted: "Your critique was posted, but it's different from what you have here."
+      withdrawn: "This hasn't been posted. What you wrote is still here, so please post it again."
       changed_meanwhile: "This critique was changed after you opened it, so your update wasn't saved. Copy your words, close the workspace and open the critique again."
   site_settings:
     npn_critique_reply_enabled: "Master switch for the NPN critique-reply plugin. When off, the footer button, OP invitation panel, modal route, draft endpoints, and serializer metadata are all hidden."

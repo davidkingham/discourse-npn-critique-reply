@@ -53,6 +53,44 @@ module DiscourseNpnCritiqueReply
       true
     end
 
+    # Deletes the draft of a critique that was posted, but only if the post has
+    # all of its words. Another tab, or the workspace opened again while the
+    # critique was on its way, may have saved more by now.
+    #
+    # `keys` are those of the workspace that posted: whatever it saved is in the
+    # post. `version` is the draft it was opened with. An older workspace has
+    # neither, and its drafts have no version.
+    def delete_posted(user_id:, topic_id:, keys:, version:)
+      row =
+        PluginStoreRow.find_by(
+          plugin_name: PLUGIN_NAME,
+          key: key_for(user_id: user_id, topic_id: topic_id),
+        )
+      return if row.nil?
+
+      draft = PluginStore.cast_value(row.type_name, row.value)
+      is_posted =
+        if keys.empty?
+          draft["version"].blank?
+        else
+          keys.include?(key_of(draft["version"])) || version_of(draft) == version
+        end
+      return unless is_posted
+
+      # Not if it was saved again in this very moment.
+      PluginStoreRow.where(id: row.id, value: row.value).delete_all
+    end
+
+    # An older workspace saves without a version.
+    def version_of(draft)
+      draft["version"].presence || draft["updated_at"].to_s
+    end
+
+    # "<key>.<number of the save>"
+    def key_of(version)
+      version.to_s.split(".").first
+    end
+
     # Lighter-weight than .fetch when callers only want to know whether
     # a draft is there (e.g. the topic-view serializer deciding whether
     # to surface "Resume Draft" on the Start button). Behaviour matches

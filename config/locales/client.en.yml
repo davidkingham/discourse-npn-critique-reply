@@ -389,6 +389,14 @@ en:
         critique_posted_with_notes: "Critique posted with visual notes."
         validation_empty: "Write a critique or use the prompts first."
         post_failed: "Couldn't post your critique. Please try again."
+        # The connection dropped before the forum's answer to Post Critique
+        # arrived. The workspace asks what became of it, and says only what it
+        # knows.
+        checking_posted: "Checking whether your critique was posted…"
+        not_posted: "Your critique hasn't been posted. Something went wrong on the way. What you wrote is still here, so please post it again."
+        post_unknown: "The server didn't answer, so we don't know yet whether your critique was posted. Please keep this workspace open. We'll keep checking, and take you to your critique if it's there."
+        already_posted: "Your critique was posted, but it's different from what you have here. Press Update critique to replace it with this version."
+        update_unknown: "The server didn't answer, so we don't know whether your changes were saved. They're still here. Press Update critique again to be sure."
 
         # Voice note (experimental): a short spoken recording added to
         # the critique and posted as a standard audio player.

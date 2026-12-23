@@ -250,6 +250,32 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         )
       end
 
+      it "ignores a save that arrives after its critique was posted" do
+        key = "workspace-key-0001"
+        Fabricate(:post, user: user, topic: topic, custom_fields: { "npn_critique_key" => key })
+        put endpoint, params: { draft: valid_payload.merge("version" => "#{key}.1") }
+        expect(response.status).to eq(200)
+        expect(response.parsed_body.dig("draft", "posted", "key")).to eq(key)
+        get endpoint
+        expect(response.parsed_body["draft"]).to be_nil
+
+        version = "workspace-key-0002.2"
+        payload = valid_payload.merge("version" => version, "keys" => [key, "workspace-key-0002"])
+        put endpoint, params: { draft: payload }
+        get endpoint
+        expect(response.parsed_body["draft"]).to include(payload.slice("version", "keys"))
+      end
+
+      it "keeps the words of a critique that was deleted" do
+        key = "workspace-key-0001"
+        post = Fabricate(:post, user: user, topic: topic, custom_fields: { "npn_critique_key" => key })
+        PostDestroyer.new(user, post).destroy
+        put endpoint, params: { draft: valid_payload.merge("version" => "#{key}.1") }
+        expect(response.parsed_body["draft"]).not_to include("posted")
+        get endpoint
+        expect(response.parsed_body["draft"]).to be_present
+      end
+
       it "returns 403 on a closed topic for a non-staff user" do
         topic.update!(closed: true)
         put endpoint, params: { draft: valid_payload }
@@ -284,6 +310,17 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         expect(response.status).to eq(200)
         get endpoint
         expect(response.parsed_body["draft"]).to be_nil
+      end
+
+      it "removes only the draft of the critique that was posted" do
+        version = "workspace-key-0001.2"
+        put endpoint, params: { draft: valid_payload.merge("version" => version) }
+
+        delete endpoint, params: { keys: ["workspace-key-0002"], version: "" }
+        expect(response.parsed_body["kept"]).to eq(true)
+
+        delete endpoint, params: { keys: ["workspace-key-0002"], version: version }
+        expect(response.parsed_body["kept"]).to eq(false)
       end
 
       it "is idempotent when no draft exists" do

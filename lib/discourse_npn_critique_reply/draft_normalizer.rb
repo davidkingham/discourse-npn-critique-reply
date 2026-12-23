@@ -134,6 +134,10 @@ module DiscourseNpnCritiqueReply
         "topic_id" => topic_id.to_i,
         "user_id" => user_id.to_i,
         "updated_at" => Time.now.utc.iso8601,
+        # Which save this is, and the keys its words went through. See
+        # PostAttempt and DraftStore.delete_posted.
+        "version" => normalize_version(payload["version"]),
+        "keys" => PostAttempt.clean_keys(payload["keys"]),
         "selected_image_version_key" =>
           normalize_string(payload["selected_image_version_key"]),
         # Multi-image picker. Index of the submission image the critic
@@ -200,6 +204,11 @@ module DiscourseNpnCritiqueReply
         "project_suggestion" => normalize_project_suggestion(payload["project_suggestion"]),
         "ui" => normalize_ui(payload["ui"]),
       }
+    end
+
+    def normalize_version(value)
+      str = value.to_s
+      str if str.match?(/\A[a-zA-Z0-9-]{16,40}\.\d{1,9}\z/)
     end
 
     def normalize_large_image_view(value)
