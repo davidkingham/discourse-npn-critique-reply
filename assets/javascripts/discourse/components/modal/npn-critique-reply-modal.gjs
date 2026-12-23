@@ -67,6 +67,7 @@ import {
   updateCritique as updateCritiqueRequest,
   wasRefused,
 } from "../../lib/npn-critique-reply-api";
+import { rememberSavedDraft } from "../../lib/npn-critique-reply-eligibility";
 import PostKeys from "../../lib/npn-critique-reply-post-keys";
 import {
   buildVisualNotesCanvas,
@@ -262,10 +263,10 @@ const DOCKED_HEADER_FALLBACK_PX = 64;
 //   - We never bypass Guardian or PostCreator validations (server checks).
 //   - `critiqueText` is modal-local only; we don't autosave anywhere.
 
-// Broadcast on this event whenever a saved server-side draft is created
-// or cleared from inside the modal. The footer Start button and the OP
-// invitation panel listen and flip their copy to / from "Resume Draft"
-// without waiting for a page navigation. Payload: `{ topicId, hasDraft }`.
+// Broadcast on this event whenever the workspace finds, saves or clears a
+// server-side draft. The dock listens. The footer buttons and the panel under
+// the photograph follow the topic itself, see `rememberSavedDraft`.
+// Payload: `{ topicId, hasDraft }`.
 export const DRAFT_CHANGED_EVENT = "npn-critique-reply:draft-changed";
 // Fired once a NEW critique (not an edit) has been posted from the
 // workspace, so the footer buttons can switch from "Start a Critique" to
@@ -10432,6 +10433,10 @@ export default class NpnCritiqueReplyModal extends Component {
         this._postKeys.openedWith(work);
         this.draftHasSaved = true;
       }
+      if (!this.isEditing) {
+        // Another tab or device may have changed it since the page loaded.
+        this._broadcastDraftChanged(!!work);
+      }
       this._startWriting();
     } catch (e) {
       giveUp();
@@ -10562,6 +10567,13 @@ export default class NpnCritiqueReplyModal extends Component {
     const topicId = this.topic?.id;
     if (!topicId) {
       return;
+    }
+    // The page can have its own copy of the topic, after a visit to another one.
+    const shown = getOwner(this).lookup("controller:topic")?.model;
+    for (const topic of new Set([this.topic, shown])) {
+      if (topic?.id === topicId) {
+        rememberSavedDraft(topic, hasDraft);
+      }
     }
     this.appEvents?.trigger(DRAFT_CHANGED_EVENT, { topicId, hasDraft });
   }
@@ -11590,9 +11602,10 @@ export default class NpnCritiqueReplyModal extends Component {
     // way, and the next page render will reconcile with the server.
     this._broadcastDraftChanged(false);
     try {
-      if (await deleteServerDraft(topicId, this._postKeys.posted)) {
-        this._broadcastDraftChanged(true);
-      }
+      // Once more, for a topic that core loaded again in the meantime.
+      this._broadcastDraftChanged(
+        !!(await deleteServerDraft(topicId, this._postKeys.posted))
+      );
     } catch (_e) {
       // Silent — the toast already says "critique posted".
     }

@@ -18,7 +18,10 @@ import NpnMentionLayoutMessage from "../components/npn-mention-layout-message.gj
 import NpnReplyToNameButton from "../components/npn-reply-to-name-button.gjs";
 import { decorateCriticueReplyAnnotations } from "../lib/npn-critique-reply-annotation-badges.js";
 import annotationPillExtension from "../lib/npn-critique-reply-annotation-pill-extension.js";
-import { isCritiqueEligible } from "../lib/npn-critique-reply-eligibility.js";
+import {
+  isCritiqueEligible,
+  isOwnPhotograph,
+} from "../lib/npn-critique-reply-eligibility.js";
 import { markAnswered } from "../lib/npn-critique-reply-unanswered.js";
 import { decorateVoiceWalkthrough } from "../lib/npn-critique-reply-voice-walkthrough.js";
 
@@ -96,7 +99,9 @@ export default apiInitializer((api) => {
   //      quote drops into that reply).
   //   3. Nothing open, critique-eligible topic → ask via a small dialog:
   //      "Start a Critique" (open the workspace pre-filled) or "Quote in a
-  //      reply" (open the normal reply composer with the quote).
+  //      reply" (open the normal reply composer with the quote). The
+  //      photographer, answering a critique, isn't asked to start one: the
+  //      reply comes first for them, and the workspace goes by its name.
   //   4. Nothing open, non-eligible topic → native.
   const workspace = api.container.lookup("service:npn-critique-workspace");
   const quoteSettings = api.container.lookup("service:site-settings");
@@ -173,6 +178,7 @@ export default apiInitializer((api) => {
     }
 
     event.handled = true;
+    const own = isOwnPhotograph({ topic, currentUser: quoteCurrentUser });
     const dialog = api.container.lookup("service:dialog");
     const modal = api.container.lookup("service:modal");
     dialog.alert({
@@ -180,8 +186,12 @@ export default apiInitializer((api) => {
       message: i18n("npn_critique_reply.quote_choice.message"),
       buttons: [
         {
-          label: i18n("npn_critique_reply.quote_choice.start"),
-          class: "btn-primary",
+          label: i18n(
+            own
+              ? "npn_critique_reply.quote_choice.workspace"
+              : "npn_critique_reply.quote_choice.start"
+          ),
+          class: own ? undefined : "btn-primary",
           action: () => {
             // Fire-and-forget: a block body (not an arrow expression) so
             // we DON'T return modal.show()'s promise. The dialog's button
@@ -199,6 +209,7 @@ export default apiInitializer((api) => {
         },
         {
           label: i18n("npn_critique_reply.quote_choice.reply"),
+          class: own ? "btn-primary" : undefined,
           action: () => {
             // Fire-and-forget (block body, no returned promise) so the
             // dialog closes immediately; the composer opens right after.

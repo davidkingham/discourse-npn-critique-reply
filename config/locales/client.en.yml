@@ -140,6 +140,8 @@ en:
         title: "Quote into…"
         message: "Where should this quote go?"
         start: "Start a Critique"
+        # For the photographer, who is answering a critique.
+        workspace: "Open the Critique Workspace"
         reply: "Quote in a reply"
 
       # Hover text on a colored marker (1, A1, Crop) in a posted critique.

@@ -9,8 +9,10 @@ import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
 import { shortDisplayName } from "../lib/npn-critique-reply-display-name.js";
 import {
+  hasSavedDraft,
   isCritiqueEligible,
   isCritiqueTopic,
+  isOwnPhotograph,
   isPhotographHidden,
 } from "../lib/npn-critique-reply-eligibility.js";
 import { footerReplyLabelFor } from "../lib/npn-critique-reply-footer-labels.js";
@@ -24,7 +26,6 @@ import {
 } from "../lib/npn-critique-reply-unanswered.js";
 import NpnCritiqueReplyModal, {
   CRITIQUE_POSTED_EVENT,
-  DRAFT_CHANGED_EVENT,
 } from "./modal/npn-critique-reply-modal.gjs";
 import NpnCritiqueReplyStartButton from "./npn-critique-reply-start-button.gjs";
 
@@ -78,22 +79,19 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
   @service appEvents;
   @service router;
 
-  // Per-session overrides for serializer values baked into the topic JSON
-  // at page load, so the buttons update the moment a draft is saved or a
-  // reply is posted. `null` → no override, use the serializer value.
-  @tracked _hasDraftOverride = null;
+  // Per-session override for the serializer value baked into the topic JSON
+  // at page load, so the buttons update the moment a reply is posted.
+  // `null` → no override, use the serializer value.
   @tracked _postedOverride = null;
 
   constructor() {
     super(...arguments);
-    this.appEvents.on(DRAFT_CHANGED_EVENT, this, "_onDraftChanged");
     this.appEvents.on(CRITIQUE_POSTED_EVENT, this, "_onCritiquePosted");
     this.appEvents.on("post:created", this, "_onPostCreated");
   }
 
   willDestroy() {
     super.willDestroy(...arguments);
-    this.appEvents.off(DRAFT_CHANGED_EVENT, this, "_onDraftChanged");
     this.appEvents.off(CRITIQUE_POSTED_EVENT, this, "_onCritiquePosted");
     this.appEvents.off("post:created", this, "_onPostCreated");
   }
@@ -126,8 +124,10 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
   }
 
   get isAuthor() {
-    const authorId = this.topic?.user_id ?? this.topic?.details?.created_by?.id;
-    return !!authorId && authorId === this.currentUser?.id;
+    return isOwnPhotograph({
+      topic: this.topic,
+      currentUser: this.currentUser,
+    });
   }
 
   // Core's `posted` flag: has the viewer posted in this topic at all.
@@ -139,10 +139,7 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
   }
 
   get hasDraft() {
-    if (this._hasDraftOverride !== null) {
-      return this._hasDraftOverride;
-    }
-    return !!this._topicValue("npn_critique_reply_has_draft");
+    return hasSavedDraft(this.topic);
   }
 
   // Their work is safe on the server, but there is no button to it for now.
@@ -302,12 +299,6 @@ export default class NpnCritiqueReplyFooterButtons extends Component {
 
     this._offerLayoutSwitch(usernames, layout);
     composer.open(opts);
-  }
-
-  _onDraftChanged({ topicId, hasDraft } = {}) {
-    if (topicId && topicId === this.topic?.id) {
-      this._hasDraftOverride = !!hasDraft;
-    }
   }
 
   _onCritiquePosted({ topicId } = {}) {

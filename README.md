@@ -172,6 +172,12 @@ plugin outlets. A topic is critique-eligible when ALL of these hold
    bypass). The server decides this and the visual-notes groups, and tells the
    browser through the `current_user` serializer.
 
+**On their own photograph** a member isn't invited to critique it: no panel
+below the first post and no workspace button in the footer. With a saved draft
+there, the panel shows as "Resume your critique draft". Quoting a reply still
+offers the workspace beside the normal reply, for an answer with marks on the
+photograph.
+
 ## Configuration
 
 All settings live under **Admin → Settings → Plugins** (filter: `npn_critique`).

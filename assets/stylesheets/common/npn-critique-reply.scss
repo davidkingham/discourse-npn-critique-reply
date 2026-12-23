@@ -3742,6 +3742,13 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
 // Layout is row-oriented on desktop (text on the left, actions on the
 // right) and stacks cleanly on mobile.
 
+// The "Be the first to reply" theme component asks for a first critique in the
+// same place. Under their own post nobody needs that request. Without the
+// component this rule matches nothing.
+.post--current-user .first-reply-statement-wrapper {
+  display: none;
+}
+
 .npn-critique-reply-invitation-panel {
   display: flex;
   gap: 1em;

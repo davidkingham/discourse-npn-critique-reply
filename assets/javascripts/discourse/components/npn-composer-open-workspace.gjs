@@ -4,7 +4,10 @@ import { action } from "@ember/object";
 import { service } from "@ember/service";
 import Composer from "discourse/models/composer";
 import DButton from "discourse/ui-kit/d-button";
-import { isCritiqueEligible } from "../lib/npn-critique-reply-eligibility.js";
+import {
+  isCritiqueEligible,
+  isOwnPhotograph,
+} from "../lib/npn-critique-reply-eligibility.js";
 import NpnCritiqueReplyModal from "./modal/npn-critique-reply-modal.gjs";
 
 // True when the reply being written in the native composer could move into
@@ -28,7 +31,7 @@ export function canOpenWorkspaceFromComposer({
   if (model.post && model.post.post_number !== 1) {
     return false;
   }
-  if (currentUser.id === topic.user_id) {
+  if (isOwnPhotograph({ topic, currentUser })) {
     return false;
   }
   return isCritiqueEligible({ topic, siteSettings, currentUser });

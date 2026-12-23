@@ -176,6 +176,32 @@ module("Integration | Component | npn critique | draft", function (hooks) {
     );
   });
 
+  test("the topic knows whether there is a draft", async function (assert) {
+    const noDraft = { ...TOPIC, npn_critique_reply_has_draft: false };
+    const topic = { ...noDraft };
+    const shown = { ...noDraft };
+    const another = { ...noDraft, id: 2 };
+    const topicController = { model: shown };
+    const owner = getOwner(this);
+    owner.unregister("controller:topic");
+    owner.register("controller:topic", topicController, { instantiate: false });
+
+    this.draft = null;
+    await this.open({ topic });
+    assert.false(topic.npn_critique_reply_has_draft, "there is none yet");
+    await fillIn(TEXT, "Quiet water.");
+    await click(CLOSE);
+    assert.true(topic.npn_critique_reply_has_draft, "it was saved");
+    assert.true(shown.npn_critique_reply_has_draft, "on the page as well");
+
+    this.draft = OLD_DRAFT;
+    topicController.model = another;
+    const older = { ...noDraft };
+    await this.open({ topic: older });
+    assert.true(older.npn_critique_reply_has_draft, "saved in another tab");
+    assert.false(another.npn_critique_reply_has_draft, "another photograph");
+  });
+
   test("a reply moved over from the composer joins the draft", async function (assert) {
     this.failure = serverError;
     await this.open({ initialText: "Quiet water." });
