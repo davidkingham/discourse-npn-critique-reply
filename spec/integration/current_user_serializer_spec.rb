@@ -30,9 +30,27 @@ describe CurrentUserSerializer do
     expect(allowed(:npn_critique_reply_can_use_visual_notes)).to eq([true, false, true])
   end
 
+  it "tells members of their own unfinished critiques" do
+    topic = Fabricate(:post).topic
+    DiscourseNpnCritiqueReply::DraftStore.save(
+      user_id: member.id,
+      topic_id: topic.id,
+      payload: {
+        "updated_at" => Time.now.utc.iso8601,
+      },
+    )
+    mine, others, moderators =
+      allowed(:npn_unfinished_critiques).map { |start| start[:list].pluck(:topic_id) }
+
+    expect(mine).to eq([topic.id])
+    expect(others).to eq([])
+    expect(moderators).to eq([])
+  end
+
   it "says nothing while the plugin is off" do
     SiteSetting.npn_critique_reply_enabled = false
     expect(allowed(:npn_critique_reply_can_critique)).to eq([nil, nil, nil])
     expect(allowed(:npn_critique_reply_can_use_visual_notes)).to eq([nil, nil, nil])
+    expect(allowed(:npn_unfinished_critiques)).to eq([nil, nil, nil])
   end
 end

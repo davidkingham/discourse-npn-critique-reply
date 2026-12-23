@@ -16,6 +16,8 @@ import NpnCritiqueReplyInvitationPanel from "../components/npn-critique-reply-in
 import NpnEditVisualCritiqueButton from "../components/npn-edit-visual-critique-button.gjs";
 import NpnMentionLayoutMessage from "../components/npn-mention-layout-message.gjs";
 import NpnReplyToNameButton from "../components/npn-reply-to-name-button.gjs";
+import NpnUnfinishedCritiquesLine from "../components/npn-unfinished-critiques-line.gjs";
+import NpnUnfinishedCritiquesList from "../components/npn-unfinished-critiques-list.gjs";
 import { decorateCriticueReplyAnnotations } from "../lib/npn-critique-reply-annotation-badges.js";
 import annotationPillExtension from "../lib/npn-critique-reply-annotation-pill-extension.js";
 import {
@@ -225,6 +227,14 @@ export default apiInitializer((api) => {
   // route), so the single dock instance lives for the session and shows
   // itself only when a critique is minimized on the topic being viewed.
   api.renderInOutlet("below-footer", NpnCritiqueDock);
+
+  // The way back to a critique that isn't finished, after the member left its
+  // photograph: a line on Home, and a list on their own Drafts page.
+  api.renderInOutlet("top-notices", NpnUnfinishedCritiquesLine);
+  api.renderAfterWrapperOutlet(
+    "user-activity-navigation-wrapper",
+    NpnUnfinishedCritiquesList
+  );
 
   // What the photographer asked for, at the top of the native composer —
   // so the request is in front of someone who hits Reply instead of

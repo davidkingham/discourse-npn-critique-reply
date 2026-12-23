@@ -337,6 +337,50 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     end
   end
 
+  # Home and the Drafts page of every open tab.
+  describe "telling the member's open pages" do
+    let(:channel) { "/npn-unfinished-critiques/#{user.id}" }
+
+    before { sign_in(user) }
+
+    def heard(&)
+      messages = MessageBus.track_publish(channel, &)
+      expect(messages.map(&:user_ids).uniq).to eq([[user.id]]) if messages.any?
+      messages.map { |message| message.data[:list].pluck(:topic_id) }
+    end
+
+    it "happens when a draft is new and when it is discarded" do
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id]])
+      expect(heard { delete endpoint }).to eq([[]])
+    end
+
+    it "happens once in a while during writing" do
+      freeze_time
+      put endpoint, params: { draft: valid_payload }
+
+      freeze_time(30.seconds.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([])
+
+      freeze_time(2.minutes.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id]])
+    end
+
+    it "happens when the critique is posted" do
+      put endpoint, params: { draft: valid_payload.merge("version" => "#{"a" * 20}.1") }
+      heard_topics =
+        heard do
+          post "/npn-critique-reply/topics/#{topic.id}/replies.json",
+               params: {
+                 raw: "The light holds my eye on the ridge.",
+                 keys: ["a" * 20],
+               },
+               as: :json
+          expect(response.status).to eq(200)
+        end
+      expect(heard_topics).to eq([[]])
+    end
+  end
+
   describe "Post Critique clears the draft" do
     fab!(:user_for_post) { Fabricate(:user, trust_level: TrustLevel[2]) }
 

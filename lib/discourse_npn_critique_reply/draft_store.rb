@@ -16,7 +16,11 @@ module DiscourseNpnCritiqueReply
     module_function
 
     def key_for(user_id:, topic_id:)
-      "draft:user:#{user_id.to_i}:topic:#{topic_id.to_i}"
+      "#{key_prefix(user_id)}#{topic_id.to_i}"
+    end
+
+    def key_prefix(user_id)
+      "draft:user:#{user_id.to_i}:topic:"
     end
 
     # Returns the stored draft hash, or nil when no draft exists or the
@@ -97,6 +101,29 @@ module DiscourseNpnCritiqueReply
     # .fetch: expired drafts are pruned and reported as missing.
     def exists?(user_id:, topic_id:)
       !fetch(user_id: user_id, topic_id: topic_id).nil?
+    end
+
+    # When each of the user's drafts was saved, by topic, without the expired ones.
+    def saved_at_by_topic(user_id:)
+      prefix = key_prefix(user_id)
+      PluginStoreRow
+        .where(plugin_name: PLUGIN_NAME)
+        .where("starts_with(key, ?)", prefix)
+        .pluck(:key, :type_name, :value)
+        .filter_map do |key, type, value|
+          draft = PluginStore.cast_value(type, value)
+          next if !draft.is_a?(Hash) || expired?(draft)
+
+          [key.delete_prefix(prefix).to_i, draft["updated_at"].to_s]
+        end
+        .to_h
+    end
+
+    # When a draft goes that is saved at this time and left alone. Nil when it
+    # never does.
+    def kept_until(saved_at)
+      ttl_days = SiteSetting.npn_critique_reply_draft_ttl_days.to_i
+      (Time.iso8601(saved_at) + ttl_days.days).iso8601 if ttl_days > 0 && saved_at.present?
     end
 
     def expired?(payload)

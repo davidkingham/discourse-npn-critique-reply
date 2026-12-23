@@ -44,6 +44,13 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   saved over it. A draft that hasn't changed since it was loaded or saved isn't
   saved again: the critic may have written more on another device, or discarded
   it there.
+- **Unfinished critiques**: while a member has a saved draft, one line on Home
+  leads back into the one saved last, with one press. All of them are on the
+  member's Drafts page, above Discourse's own, with the day each one is kept
+  until (`UnfinishedCritiques`). Only drafts on a photograph that the member can
+  still open and critique are listed, and only that member is told of them. The
+  line goes when the critique is posted or discarded, also on their other
+  devices.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
   editing (`PostRevisor` under the hood). It can't be edited before its text
   has loaded; if that fails, the critic tries again.
@@ -259,6 +266,7 @@ Post custom fields: `npn_visual_notes` (JSON annotation schema),
 `npn_processing_example`, `npn_critique_key`, `npn_critique_sent_digest` and
 `npn_critique_update` (see `PostAttempt`). `topic_view` serializer additions:
 `npn_critique_reply` (normalized submission metadata) and `npn_critique_reply_has_draft`.
+`current_user` serializer addition: `npn_unfinished_critiques`.
 
 ## Installation
 

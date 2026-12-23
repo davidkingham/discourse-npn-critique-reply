@@ -237,6 +237,7 @@ module DiscourseNpnCritiqueReply
         keys: @keys,
         version: opened_draft[:version],
       )
+      UnfinishedCritiques.changed(current_user)
     rescue => e
       # The critique is posted. A draft that stays behind does no harm.
       Discourse.warn_exception(

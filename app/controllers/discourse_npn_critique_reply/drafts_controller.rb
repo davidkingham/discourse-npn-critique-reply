@@ -48,7 +48,10 @@ module DiscourseNpnCritiqueReply
       if (post = find_post(normalized))
         normalized["posted"] = PostAttempt.post_json(post)
       else
-        DraftStore.save(user_id: current_user.id, topic_id: @topic.id, payload: normalized)
+        draft = { user_id: current_user.id, topic_id: @topic.id }
+        last_saved_at = DraftStore.fetch(**draft)&.dig("updated_at")
+        DraftStore.save(**draft, payload: normalized)
+        UnfinishedCritiques.changed(current_user, last_saved_at: last_saved_at)
       end
       render json: { draft: normalized }
     rescue => e
@@ -78,6 +81,7 @@ module DiscourseNpnCritiqueReply
       else
         DraftStore.delete(**draft)
       end
+      UnfinishedCritiques.changed(current_user)
       render json: { success: true, kept: DraftStore.exists?(**draft) }
     end
 

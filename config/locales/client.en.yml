@@ -31,6 +31,23 @@ en:
       resume_button: "Resume Critique Draft"
       resume_button_title: "Pick up your saved critique draft"
 
+      # Critiques that the member started and hasn't posted: a line on Home
+      # (npn-unfinished-critiques-line.gjs) and a list on their Drafts page.
+      unfinished:
+        resume: "Resume your critique of “%{title}”"
+        # Beside it, when there are others. Leads to the Drafts page.
+        more:
+          one: "%{count} more"
+          other: "%{count} more"
+        more_label:
+          one: "%{count} more unfinished critique"
+          other: "%{count} more unfinished critiques"
+        heading: "Unfinished critiques"
+        saved: "Saved %{date}"
+        saved_until: "Saved %{date}, kept until %{until}"
+        # Said by screen readers for the button with the bin.
+        remove: "Remove your critique of “%{title}”"
+
       # Per-post Reply button, so it reads differently from the footer
       # button that replies to the whole topic.
       reply_to_name: "Reply to %{name}"
