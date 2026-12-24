@@ -1031,9 +1031,9 @@ export default class NpnCritiqueReplyModal extends Component {
   //   _savedWork     — the critique as it stood when it was opened, or as
   //                    the server last saved its draft, as JSON. Null until
   //                    the restore has settled.
-  //   _voiceBusy     — a take is being recorded or uploaded.
-  //   _finishTake    — stops that take, so that it uploads.
-  //   _takeEnded     — called once it is attached or has failed.
+  //   _voiceBusy     — a take is being recorded or uploaded, or waits to be
+  //                    uploaded again.
+  //   _take          — what can be done with that take (see the recorder).
   //   _leaveCheck    — confirmLeave is saving the draft or asking.
   //   _asking        — a question of ours is on screen.
   //   _leaving       — the work is posted, handed over or given up, so
@@ -1042,8 +1042,7 @@ export default class NpnCritiqueReplyModal extends Component {
   //   _historyIndex  — where this page sits in the browser's history.
   _savedWork = null;
   _voiceBusy = false;
-  _finishTake = null;
-  _takeEnded = null;
+  _take = null;
   _leaveCheck = false;
   _asking = false;
   _leaving = false;
@@ -1065,7 +1064,6 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._asking) {
       this.dialog.cancel();
     }
-    this._takeEnded?.();
     this._autosaver?.destroy?.();
     this._autosaver = null;
     // Drop any in-flight docked-resize window listeners.
@@ -3101,28 +3099,16 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   @action
-  setVoiceBusy(busy, finish) {
+  setVoiceBusy(busy, take) {
     this._voiceBusy = busy;
-    this._finishTake = finish;
-    if (!busy) {
-      this._takeEnded?.();
-    }
+    this._take = take;
   }
 
   // Posting in the middle of a take ends the take and waits for its upload.
-  // Resolves false when that take didn't make it; the recorder then says why.
-  // An earlier recording is still there, and the critic decides what to post.
+  // Resolves false when that take didn't make it. The recorder says why, and
+  // keeps the take. Nothing is posted without it until the critic removes it.
   async _finishVoiceNote() {
-    if (!this._voiceBusy) {
-      return true;
-    }
-    const earlier = this.voiceNote;
-    await new Promise((resolve) => {
-      this._takeEnded = resolve;
-      this._finishTake();
-    });
-    this._takeEnded = null;
-    return this.voiceNote !== earlier;
+    return !this._voiceBusy || this._take.finish();
   }
 
   @action
@@ -11644,8 +11630,11 @@ export default class NpnCritiqueReplyModal extends Component {
     // not "everything except the uploaded example".
     this.processingExample = null;
     this.processingExampleError = null;
-    // …and so is the voice note.
+    // …and so is the voice note, also one that isn't uploaded yet.
     this.voiceNote = null;
+    if (this._voiceBusy) {
+      this._take.discard();
+    }
     this.largeImageView = LARGE_IMAGE_VIEW_REFERENCE;
     this.projectView = PROJECT_VIEW_WALL;
     this.projectSuggestion = null;

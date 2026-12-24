@@ -323,10 +323,12 @@ describe "NPN critique reply | the critique workspace opens" do
       expect(page).to have_css("#{recorder}__live", text: "0:01")
       SiteSetting.authorized_extensions = "jpg|png"
       find(".npn-critique-reply-modal__post").click
-      expect(page).to have_css("#{recorder}__error")
-      expect(page).to have_css("#{recorder}__player[src$='#{earlier}']")
+      expect(page).to have_css("#{recorder}__retry")
+      expect(page).to have_no_css("#{recorder}__player[src$='#{earlier}']")
       expect(topic.posts.where(user: critic)).to be_empty
 
+      find("#{recorder}__remove").click
+      expect(page).to have_css("#{recorder}__player[src$='#{earlier}']")
       find(".npn-critique-reply-modal__post").click
       expect(page).to have_no_css(".npn-critique-reply-modal")
       note = topic.posts.find_by(user: critic).custom_fields["npn_voice_note"]

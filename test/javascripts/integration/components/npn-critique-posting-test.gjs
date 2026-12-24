@@ -34,6 +34,7 @@ const EXAMPLE = "#npn-critique-reply-processing-example-input";
 const QUESTION = ".dialog-body";
 const YES = ".dialog-footer .btn-danger";
 const NO = ".dialog-footer .btn-default";
+const YES_DISCARD = ".dialog-footer .btn-primary";
 
 const PHOTO = "/images/d-logo-sketch.png";
 const METADATA = {
@@ -200,9 +201,66 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     assert.dom(`${RECORDER}__error`).exists("the recorder says why");
     assert.deepEqual(this.saved, [], "nothing is posted");
     assert.dom(TEXT).isEnabled().hasValue("The reeds glow.");
+    assert.dom(`${RECORDER} audio`).exists("the take is still here");
 
     await click(POST);
-    assert.strictEqual(this.saved.length, 1, "the next press posts the words");
+    assert.deepEqual(this.saved, [], "nor by the next press");
+    pretender.post("/uploads.json", () =>
+      response({ id: 7, url: "/uploads/take.webm", short_url: "upload://take" })
+    );
+    find(POST).click();
+    await this.untilDone(ERROR);
+    assert.true(this.saved[0].raw.includes("upload://take"));
+  });
+
+  test("a take that couldn't be uploaded can be sent again, or removed", async function (assert) {
+    const works = () =>
+      response({ id: 7, url: "/uploads/take.webm", short_url: "upload://take" });
+    const retry = `${RECORDER}__retry`;
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+
+    // Again, and then it is an ordinary recording.
+    pretender.post("/uploads.json", serverError);
+    await this.record();
+    await click(`${RECORDER}__stop`);
+    await click(retry);
+    assert.dom(`${RECORDER}__error`).exists("it failed once more");
+    pretender.post("/uploads.json", works);
+    await click(retry);
+    assert.dom(retry).doesNotExist();
+    assert.dom(`${RECORDER}__error`).doesNotExist();
+    assert.dom(`${RECORDER}__rerecord`).exists();
+
+    // The recording from before is back when a later one is removed.
+    pretender.post("/uploads.json", serverError);
+    await click(`${RECORDER}__rerecord`);
+    await click(await waitFor(`${RECORDER}__stop`));
+    assert.dom(retry).exists();
+    await click(`${RECORDER}__remove`);
+    assert.dom(retry).doesNotExist();
+    assert.dom(`${RECORDER}__error`).doesNotExist();
+    assert.dom(`${RECORDER}__rerecord`).exists();
+
+    find(POST).click();
+    await this.untilDone(ERROR);
+    assert.true(this.saved[0].raw.includes("upload://take"));
+  });
+
+  test("a take that couldn't be uploaded goes with the draft", async function (assert) {
+    pretender.post("/uploads.json", serverError);
+    this.draft = { overall_critique_text: "The reeds glow." };
+    await this.open();
+    await this.record();
+    await click(`${RECORDER}__stop`);
+    await click(`${WORKSPACE}__cancel`);
+    assert.dom(QUESTION).exists("closing asks about it");
+    await click(NO);
+
+    await click(`${WORKSPACE}__discard-draft`);
+    await click(YES_DISCARD);
+    assert.dom(`${RECORDER} audio`).doesNotExist();
+    assert.dom(`${RECORDER}__record`).exists();
   });
 
   test("posting while the example uploads includes it", async function (assert) {

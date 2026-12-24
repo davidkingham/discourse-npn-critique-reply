@@ -445,7 +445,10 @@ en:
           error_no_microphone: "No microphone was found."
           error_extension: "Recordings from this browser are saved as .%{extension} files, which this site doesn't accept yet. An admin needs to add %{extension} to the authorized extensions setting."
           error_empty: "Nothing was recorded. Please try again."
-          error_upload: "The recording couldn't be saved. %{detail}"
+          # The recording stays, with "Try again" and "Remove". Post Critique
+          # tries again too, and doesn't go out without it.
+          error_upload: "Your recording couldn't be uploaded. It's still here. Try again, or remove it to post without it. %{detail}"
+          retry: "Try again"
           error_generic: "Recording failed. Please try again."
           pointer_hint: "Your pointer over the image is recorded too, so readers can see what you point at."
         # Processing Example workflow. A critic downloads the reference

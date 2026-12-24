@@ -42,9 +42,11 @@ const PHASE_UPLOADING = "uploading";
 //                ended; whatever it returns is merged into the note
 //                handed to @onChange (the workspace uses this to attach
 //                the pointer timeline it captured alongside the audio)
-//   @onBusyChange  (busy, finish) => void — true while a take is being
-//                recorded or uploaded, i.e. while closing would lose it.
-//                `finish()` ends the take as Stop does
+//   @onBusyChange  (busy, { finish, discard }) => void — true while a take
+//                is being recorded or uploaded, or couldn't be uploaded, i.e.
+//                while closing would lose it. `finish()` ends the take as Stop
+//                does, or uploads it again, and resolves to whether the parent
+//                has it now. `discard()` throws it away
 //   @capturesPointer   show the "your pointer is recorded too" hint
 //   @disabled    true while the parent is posting
 export default class NpnCritiqueVoiceRecorder extends Component {
@@ -57,6 +59,9 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   // from a posted reply (which only carries `upload://…`).
   @tracked _resolvedUrl = null;
   @tracked _phase = PHASE_IDLE;
+  // A take that couldn't be uploaded, with a URL to play it from. It is here
+  // and nowhere else.
+  @tracked _keptTake = null;
   _resolvedFor = null;
 
   _stream = null;
@@ -66,6 +71,9 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   _startedAt = 0;
   _discardOnStop = false;
   _takeOpen = false;
+  // Counts the takes, so that an upload can tell whether its own is still wanted.
+  _take = 0;
+  _whenEnded = [];
   _destroyed = false;
   _element = null;
   _usesKeyboard = false;
@@ -75,7 +83,9 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     this._destroyed = true;
     this._discardOnStop = true;
     this._teardownCapture();
+    this._letGo();
     this.args.onBusyChange?.(false);
+    this._endWait(false);
   }
 
   get phase() {
@@ -85,9 +95,13 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   set phase(phase) {
     this._keepFocus();
     this._phase = phase;
+    this._reportBusy();
+  }
+
+  _reportBusy() {
     this.args.onBusyChange?.(
-      this.isRecording || this.isUploading,
-      this.stopRecording
+      this.isRecording || this.isUploading || !!this._keptTake,
+      { finish: this.finishTake, discard: this.discardTake }
     );
   }
 
@@ -117,11 +131,19 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   // Also while the browser asks for the microphone, since Post would post this
   // note until a new take has begun.
   get hasNote() {
-    return (this.isIdle || this.isRequesting) && !!this.args.voiceNote;
+    return (
+      (this.isIdle || this.isRequesting) &&
+      !this._keptTake &&
+      !!this.args.voiceNote
+    );
+  }
+
+  get showKeptTake() {
+    return this.isIdle && !!this._keptTake;
   }
 
   get showRecordButton() {
-    return this.isIdle && !this.args.voiceNote;
+    return this.isIdle && !this._keptTake && !this.args.voiceNote;
   }
 
   // There is more to show than the button.
@@ -229,10 +251,10 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   }
 
   // Also for "Record again". The earlier note stays with the parent until the
-  // new take is uploaded, so a take that fails doesn't cost it.
+  // new take is uploaded.
   @action
   async startRecording() {
-    if (!this.isIdle || this.args.disabled) {
+    if (!this.isIdle || this._keptTake || this.args.disabled) {
       return;
     }
     this.errorMessage = null;
@@ -307,6 +329,7 @@ export default class NpnCritiqueVoiceRecorder extends Component {
             "npn_critique_reply.modal.voice_note.error_generic"
           );
         }
+        this._endWait(false);
       });
       this._recorder = recorder;
       recorder.start(1000);
@@ -331,6 +354,58 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   stopRecording() {
     if (this._recorder && this._recorder.state !== "inactive") {
       this._recorder.stop();
+    }
+  }
+
+  @action
+  finishTake() {
+    const ended = new Promise((resolve) => this._whenEnded.push(resolve));
+    if (this.isRecording) {
+      this.stopRecording();
+    } else if (this.showKeptTake) {
+      this._upload(this._keptTake);
+    }
+    return ended;
+  }
+
+  _endWait(attached) {
+    this._whenEnded.splice(0).forEach((resolve) => resolve(attached));
+  }
+
+  @action
+  discardTake() {
+    this._take++;
+    this._discardOnStop = true;
+    this._teardownCapture();
+    this._letGo();
+    this.errorMessage = null;
+    this.phase = PHASE_IDLE;
+    this._endWait(false);
+  }
+
+  @action
+  retryUpload() {
+    if (this.showKeptTake && !this.args.disabled) {
+      this._upload(this._keptTake);
+    }
+  }
+
+  // An earlier note of the parent's is back then.
+  @action
+  removeKeptTake() {
+    if (this.args.disabled) {
+      return;
+    }
+    this._keepFocus();
+    this.errorMessage = null;
+    this._letGo();
+    this._reportBusy();
+  }
+
+  _letGo() {
+    if (this._keptTake) {
+      URL.revokeObjectURL(this._keptTake.url);
+      this._keptTake = null;
     }
   }
 
@@ -374,38 +449,51 @@ export default class NpnCritiqueVoiceRecorder extends Component {
       this.errorMessage = i18n(
         "npn_critique_reply.modal.voice_note.error_empty"
       );
+      this._endWait(false);
+      return;
+    }
+    await this._upload({ blob, format, durationSeconds, extra });
+  }
+
+  // Hands the take to the parent, or keeps it until the critic tries again or
+  // removes it.
+  async _upload(take) {
+    const number = ++this._take;
+    this.errorMessage = null;
+    this.phase = PHASE_UPLOADING;
+    let upload;
+    let error;
+    try {
+      upload = await uploadVisualNotesBlob(
+        take.blob,
+        voiceNoteFilename(this.args.topicId, take.format.extension)
+      );
+    } catch (e) {
+      error = e;
+    }
+    if (this._destroyed || number !== this._take) {
       return;
     }
 
-    this.phase = PHASE_UPLOADING;
-    try {
-      const upload = await uploadVisualNotesBlob(
-        blob,
-        voiceNoteFilename(this.args.topicId, format.extension)
-      );
-      if (this._destroyed) {
-        return;
-      }
+    if (upload) {
+      this._letGo();
       this.args.onChange?.({
-        ...extra,
-        uploadId: upload?.id ?? null,
-        url: upload?.url ?? null,
-        shortUrl: upload?.short_url ?? null,
-        durationSeconds: Math.round(durationSeconds),
+        ...take.extra,
+        uploadId: upload.id ?? null,
+        url: upload.url ?? null,
+        shortUrl: upload.short_url ?? null,
+        durationSeconds: Math.round(take.durationSeconds),
       });
-    } catch (e) {
-      if (this._destroyed) {
-        return;
-      }
+    } else {
+      this._keptTake ??= { ...take, url: URL.createObjectURL(take.blob) };
       this.errorMessage = i18n(
         "npn_critique_reply.modal.voice_note.error_upload",
-        { detail: extractError(e, "") ?? "" }
+        // Without an answer from the forum there is nothing to add.
+        { detail: error?.jqXHR?.status ? extractError(error) : "" }
       ).trim();
-    } finally {
-      if (!this._destroyed) {
-        this.phase = PHASE_IDLE;
-      }
     }
+    this.phase = PHASE_IDLE;
+    this._endWait(!!upload);
   }
 
   // Tell the parent the take is over, exactly once per take, and
@@ -505,6 +593,29 @@ export default class NpnCritiqueVoiceRecorder extends Component {
         <p class="npn-critique-voice-recorder__status">
           {{i18n "npn_critique_reply.modal.voice_note.uploading"}}
         </p>
+      {{/if}}
+
+      {{#if this.showKeptTake}}
+        <audio
+          class="npn-critique-voice-recorder__player"
+          controls
+          preload="metadata"
+          src={{this._keptTake.url}}
+        ></audio>
+        <DButton
+          class="btn-default btn-small npn-critique-voice-recorder__retry"
+          @icon="arrow-rotate-right"
+          @label="npn_critique_reply.modal.voice_note.retry"
+          @action={{this.retryUpload}}
+          @disabled={{@disabled}}
+        />
+        <DButton
+          class="btn-flat btn-small npn-critique-voice-recorder__remove"
+          @icon="trash-can"
+          @label="npn_critique_reply.modal.voice_note.remove"
+          @action={{this.removeKeptTake}}
+          @disabled={{@disabled}}
+        />
       {{/if}}
 
       {{#if this.hasNote}}
