@@ -266,7 +266,8 @@ after_initialize do
     include_condition: -> do
       (
         object.custom_fields["npn_visual_notes"].present? ||
-          object.custom_fields["npn_processing_example"].present?
+          object.custom_fields["npn_processing_example"].present? ||
+          object.custom_fields["npn_voice_note"].present?
       ) && npn_critique_visible?
     end,
   ) { DiscourseNpnCritiqueReply::PostedText.digest(object.raw) }

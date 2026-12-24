@@ -101,6 +101,43 @@ export function parseVoiceNoteFromRaw(raw) {
   };
 }
 
+// The line above a critique of a revision that has no headed image.
+export function revisionLine(version) {
+  return `Regarding ${version.label}:`;
+}
+
+// Reads a critique of only words and a voice note, for editing. The workspace
+// adds nothing to the words but the recording and the revision's line, so all
+// the rest belongs to the critic, also an image that came in with Discourse's
+// own editor. What the post has now counts: a recording that was taken out
+// stays out, and one that was put in its place is the voice note.
+export function readVoiceCritique({ raw, payload, versions }) {
+  const stored = voiceNoteFromPayload(payload);
+  const embeds = raw.match(new RegExp(VOICE_NOTE_EMBED_PATTERN, "g")) ?? [];
+  const kept = stored && embeds.find((e) => e.includes(`(${stored.shortUrl})`));
+  const embed = kept ?? embeds[0];
+
+  let text = embed ? raw.replace(embed, () => "\n\n") : raw;
+  text = text.replace(/\n{3,}/g, "\n\n").trim();
+
+  let version = versions.find(
+    (v) => v.kind === "revision" && text.startsWith(revisionLine(v))
+  );
+  if (version) {
+    text = text.slice(revisionLine(version).length).trim();
+  }
+  // Without the line, the image that the pointer moves over tells.
+  version ??=
+    versions.find((v) => v.url && payload?.stage_image_url?.endsWith(v.url)) ??
+    versions.find((v) => v.kind === "original");
+
+  return {
+    text,
+    voiceNote: kept ? stored : parseVoiceNoteFromRaw(embed),
+    versionKey: version?.key ?? null,
+  };
+}
+
 // ---- Pointer timeline ----------------------------------------------------
 //
 // While a voice note records, the workspace also records where the

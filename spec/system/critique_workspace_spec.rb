@@ -325,6 +325,37 @@ describe "NPN critique reply | the critique workspace opens" do
       expect(page).to have_css("#{recorder}__player")
       expect(page).to have_css("#{editor}:focus")
     end
+
+    it "opens a critique of only words and a voice note again" do
+      recording = Fabricate(:upload, user: critic, extension: "m4a")
+      critique =
+        Fabricate(
+          :post,
+          topic:,
+          user: critic,
+          raw: "The ridge holds my eye.\n\n![Voice critique|audio](#{recording.short_url})",
+        )
+      critique.custom_fields["npn_voice_note"] = {
+        "upload" => {
+          "short_url" => recording.short_url,
+          "url" => recording.url,
+        },
+      }
+      critique.save_custom_fields
+
+      visit topic.url
+      find("#post_2 .show-more-actions").click
+      find("#post_2 .post-action-menu__npn-edit-critique").click
+      expect(page).to have_css("#{recorder}__player")
+      expect(find(editor).value).to eq("The ridge holds my eye.")
+
+      find("#{recorder}__remove").click
+      expect(page).to have_css("#{recorder}__record")
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+      expect(critique.reload.raw).to eq("The ridge holds my eye.")
+      expect(critique.custom_fields["npn_voice_note"]).to be_nil
+    end
   end
 
   context "when the photograph is hidden" do

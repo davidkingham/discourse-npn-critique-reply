@@ -44,6 +44,8 @@ import {
   buildVoiceNotePayload,
   parseVoiceNoteFromRaw,
   PointerTimelineCapture,
+  readVoiceCritique,
+  revisionLine,
   transformKey,
   voiceNoteFromPayload,
   voiceNoteMarkdown,
@@ -3274,7 +3276,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     const v = this.selectedVersion;
     if (v?.kind === "revision" && v.label) {
-      return `Regarding ${v.label}:\n\n${text}`;
+      return `${revisionLine(v)}\n\n${text}`;
     }
     return text;
   }
@@ -10889,9 +10891,21 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   // The post model gets the text too, for its voice note.
-  _restorePostRaw({ raw, npn_critique_text_digest }) {
-    this.editingPost.raw = raw;
+  _restorePostRaw({ raw, npn_critique_text_digest, npn_voice_note }) {
+    const post = this.editingPost;
+    post.raw = raw;
     this._editedTextDigest = npn_critique_text_digest;
+    if (!post.npn_visual_notes && !post.npn_processing_example) {
+      const { text, voiceNote, versionKey } = readVoiceCritique({
+        raw,
+        payload: npn_voice_note,
+        versions: this.versions,
+      });
+      this.overallCritiqueText = text;
+      this.voiceNote = voiceNote;
+      this._selectedVersionKey = versionKey;
+      return;
+    }
     this.overallCritiqueText = this._parseCritiqueTextFromRaw(raw);
     this._restoreVoiceNoteFromPost(this.editingPost);
   }
