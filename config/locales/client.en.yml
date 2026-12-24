@@ -57,6 +57,16 @@ en:
       added_to_reply: "Added %{name} to your reply"
       already_in_reply: "%{name} is already in your reply"
 
+      # The connection dropped, or fell silent, before the forum answered the
+      # regular reply box. The box opens again, with one of these.
+      lost_answer:
+        not_sent: "The forum didn't answer, so this hasn't been posted. Your words are still here. Please post again when you're back online."
+        reply: "The forum didn't answer, so your reply may be posted already. Your words are still here. Please look at the topic before you post again."
+        topic: "The forum didn't answer, so this may be posted already. Your words are still here. Please look for it on the forum before you post again."
+        edit: "The forum didn't answer, so your changes may not be saved. They're still here. Please save them again."
+        already_posted: "Your reply was posted the first time, so it wasn't sent again. You can close this box."
+        already_posted_changed: "Your reply was posted the first time, but with the words you had then. To change it, edit that post. To send these words as another reply, post again."
+
       # What the photographer asked for, at the top of the regular reply
       # composer on critique topics (npn-composer-request-hint.gjs).
       # `heading_named` takes the photographer's short display name.
