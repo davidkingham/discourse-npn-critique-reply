@@ -7,7 +7,7 @@ name: Plugin Tests
 #   - schedule (weekly) → catch upstream Discourse core changes that break
 #                         this plugin even when its own code is unchanged.
 #                         This is the "core update won't break production"
-#                         canary; on failure the claude-fix workflow reacts.
+#                         canary; on failure "Report failed tests" files an issue.
 on:
   push:
     branches:
