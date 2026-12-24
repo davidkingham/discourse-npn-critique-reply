@@ -34,6 +34,7 @@ const QUESTION = ".dialog-body";
 const YES = ".dialog-footer .btn-danger";
 const STAY = ".dialog-footer .btn-default";
 const URL = "/npn-critique-reply/topics/1/draft.json";
+const VIEW_URL = "/npn-critique-reply/topics/1/draft/view.json";
 
 const PHOTO = "/images/d-logo-sketch.png";
 const METADATA = {
@@ -174,6 +175,41 @@ module("Integration | Component | npn critique | draft", function (hooks) {
       this.saved.at(-1).overall_critique_text,
       "Quiet water."
     );
+  });
+
+  test("the topic knows whether there is a draft", async function (assert) {
+    const noDraft = { ...TOPIC, npn_critique_reply_has_draft: false };
+    const topic = { ...noDraft };
+    const shown = { ...noDraft };
+    const another = { ...noDraft, id: 2 };
+    const topicController = { model: shown };
+    const owner = getOwner(this);
+    owner.unregister("controller:topic");
+    owner.register("controller:topic", topicController, { instantiate: false });
+
+    this.draft = null;
+    topic.npn_critique_reply_has_draft = true;
+    await this.open({ topic });
+    assert.false(topic.npn_critique_reply_has_draft, "there is none any more");
+    await fillIn(TEXT, "Quiet water.");
+    await waitUntil(() => shown.npn_critique_reply_has_draft, {
+      timeout: 5000,
+    });
+    assert.true(topic.npn_critique_reply_has_draft, "it was saved");
+    topicController.model = { ...noDraft };
+    await fillIn(TEXT, "Quiet water below.");
+    await click(CLOSE);
+    assert.true(
+      topicController.model.npn_critique_reply_has_draft,
+      "saved again, after core loaded the topic from before the draft"
+    );
+
+    this.draft = OLD_DRAFT;
+    topicController.model = another;
+    const older = { ...noDraft };
+    await this.open({ topic: older });
+    assert.true(older.npn_critique_reply_has_draft, "saved in another tab");
+    assert.false(another.npn_critique_reply_has_draft, "another photograph");
   });
 
   test("a reply moved over from the composer joins the draft", async function (assert) {
@@ -357,6 +393,7 @@ module("Integration | Component | npn critique | draft", function (hooks) {
     });
     this.draft = {
       ...OLD_DRAFT,
+      version: "a.1",
       selected_image_version_key: "revision_9",
       image_notes_by_image: { 0: "Soft light.", 1: "Strong line." },
       annotations: [pin(1, 0), pin(2, 1)],
@@ -386,5 +423,20 @@ module("Integration | Component | npn critique | draft", function (hooks) {
       null,
       "the rotation went with the marks"
     );
+
+    // The draft on the server still has the marks, and the version that they
+    // belong to.
+    const views = [];
+    pretender.put(VIEW_URL, ({ requestBody }) => {
+      views.push(JSON.parse(requestBody).view);
+      return response({ success: "OK" });
+    });
+    const saves = this.saved.length;
+    await this.open();
+    await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
+    await click(CLOSE);
+    assert.strictEqual(this.saved.length, saves);
+    assert.strictEqual(views[0].selected_image_index, 1);
+    assert.false("selected_image_version_key" in views[0]);
   });
 });

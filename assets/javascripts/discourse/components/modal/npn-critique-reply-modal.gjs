@@ -22,6 +22,7 @@ import { ajax } from "discourse/lib/ajax";
 import dAutocomplete from "discourse/ui-kit/modifiers/d-autocomplete";
 import dAvatar from "discourse/ui-kit/helpers/d-avatar";
 import dIcon from "discourse/ui-kit/helpers/d-icon";
+import { isTesting } from "discourse/lib/environment";
 import getURL, { getURLWithCDN } from "discourse/lib/get-url";
 import { cook } from "discourse/lib/text";
 import DiscourseURL from "discourse/lib/url";
@@ -62,8 +63,12 @@ import {
 import {
   loadPostText,
   postCritique as postCritiqueRequest,
+  settlePost,
   updateCritique as updateCritiqueRequest,
+  wasRefused,
 } from "../../lib/npn-critique-reply-api";
+import { rememberSavedDraft } from "../../lib/npn-critique-reply-eligibility";
+import PostKeys from "../../lib/npn-critique-reply-post-keys";
 import {
   buildVisualNotesCanvas,
   exportCanvasToBlob,
@@ -115,6 +120,7 @@ import {
   DraftAutosaver,
   deleteDraft as deleteServerDraft,
   loadDraft as loadServerDraft,
+  withoutView,
 } from "../../lib/npn-critique-reply-drafts";
 import {
   ACTIONS as IMAGE_TRANSFORM_ACTIONS,
@@ -166,6 +172,15 @@ const LEAVE_SAVE_MS = 5000;
 // loading, and before it offers a way on.
 const LOAD_SLOW_MS = 600;
 const LOAD_MS = 5000;
+// After a press of "Post Critique" that got no answer: how often the workspace
+// asks what became of it, and when it lets the critic go on meanwhile.
+const SETTLE_AGAIN_MS = isTesting() ? 20 : 3000;
+const SETTLE_LOCK_MS = isTesting() ? 400 : 10000;
+// How long the page behind may take to show a critique that is posted.
+const REFRESH_MS = 5000;
+const DISCARD_MS = 5000;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const PROJECT_VIEW_WALL = "wall";
 const PROJECT_VIEW_FOCUS = "focus";
@@ -249,10 +264,10 @@ const DOCKED_HEADER_FALLBACK_PX = 64;
 //   - We never bypass Guardian or PostCreator validations (server checks).
 //   - `critiqueText` is modal-local only; we don't autosave anywhere.
 
-// Broadcast on this event whenever a saved server-side draft is created
-// or cleared from inside the modal. The footer Start button and the OP
-// invitation panel listen and flip their copy to / from "Resume Draft"
-// without waiting for a page navigation. Payload: `{ topicId, hasDraft }`.
+// Broadcast on this event whenever the workspace finds, saves or clears a
+// server-side draft. The dock listens. The footer buttons and the panel under
+// the photograph follow the topic itself, see `rememberSavedDraft`.
+// Payload: `{ topicId, hasDraft }`.
 export const DRAFT_CHANGED_EVENT = "npn-critique-reply:draft-changed";
 // Fired once a NEW critique (not an edit) has been posted from the
 // workspace, so the footer buttons can switch from "Start a Critique" to
@@ -305,6 +320,12 @@ function snapshotHasAnnotations(snapshot) {
   return countSnapshotAnnotations(snapshot) > 0;
 }
 
+// Where this page sits in the browser's history, if the browser knows. A
+// private window in Safari goes on naming the page that was loaded first.
+function historyIndex() {
+  const entry = window.navigation?.currentEntry;
+  return entry?.url === window.location.href ? entry.index : undefined;
+}
 
 export default class NpnCritiqueReplyModal extends Component {
   @service siteSettings;
@@ -447,6 +468,25 @@ export default class NpnCritiqueReplyModal extends Component {
   // above the textarea on failure so the user's draft is preserved.
   @tracked isPosting = false;
   @tracked errorMessage = null;
+
+  // A press of "Post Critique" can work without an answer (see _settle).
+  //   _postKeys — names the presses and the saved drafts, so that the forum
+  //               can tell which words are posted.
+  //   _posted   — this critique's post, when it doesn't have what stands in the
+  //               workspace. The next press updates that post.
+  //   _unsettled — a press got no answer, and it isn't known yet what became
+  //                of it.
+  //   _settling — counts up to call off a search for the post.
+  //   _withoutVisualNotes — the latest press left them out.
+  //   _discarding — a discard on its way, as a promise.
+  //   _givenUp — true until that discard is done: these words aren't saved.
+  _postKeys = new PostKeys();
+  @tracked _posted = null;
+  _unsettled = false;
+  _settling = 0;
+  _withoutVisualNotes = false;
+  _discarding = null;
+  _givenUp = false;
 
   // Preview Critique state. The primary footer action enters this
   // intermediate view before any post / update request fires, so the
@@ -1000,7 +1040,7 @@ export default class NpnCritiqueReplyModal extends Component {
   _asking = false;
   _leaving = false;
   _undoingBack = false;
-  _historyIndex = window.navigation?.currentEntry?.index;
+  _historyIndex = historyIndex();
 
   willDestroy() {
     this._voicePointerCapture?.capture.stop();
@@ -1009,6 +1049,8 @@ export default class NpnCritiqueReplyModal extends Component {
     this._destroyed = true;
     this.router.off("routeWillChange", this, this._onRouteWillChange);
     window.removeEventListener("beforeunload", this._onBeforeUnload);
+    window.removeEventListener("pagehide", this._saveAsPageGoes);
+    document.removeEventListener("visibilitychange", this._onVisibilityChange);
     this._stopGuardingModal();
     // The workspace went away by itself (a save finished) with the
     // question still up. There is nothing left to answer.
@@ -1825,6 +1867,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
     this.router.on("routeWillChange", this, this._onRouteWillChange);
     window.addEventListener("beforeunload", this._onBeforeUnload);
+    window.addEventListener("pagehide", this._saveAsPageGoes);
+    document.addEventListener("visibilitychange", this._onVisibilityChange);
 
     // Docked experiment: keep the dragged panel height within the
     // current viewport. Without this, dragging the panel tall and then
@@ -2150,12 +2194,13 @@ export default class NpnCritiqueReplyModal extends Component {
   // `previewButtonLabel` below — Post / Update only happens after the
   // user confirms from the preview view.
   get postButtonLabel() {
+    const isUpdate = this.isEditing || this._posted;
     if (this.isPosting) {
-      return this.isEditing
+      return isUpdate
         ? "npn_critique_reply.modal.updating"
         : "npn_critique_reply.modal.posting";
     }
-    return this.isEditing
+    return isUpdate
       ? "npn_critique_reply.modal.update_critique"
       : "npn_critique_reply.modal.post_critique";
   }
@@ -4382,14 +4427,7 @@ export default class NpnCritiqueReplyModal extends Component {
 
   // What the critique holds, without what is merely on screen.
   _workSnapshot(payload = this._buildDraftPayload()) {
-    return JSON.stringify({
-      ...payload,
-      selected_image_index: undefined,
-      active_writing_context: undefined,
-      large_image_view: undefined,
-      project_view: undefined,
-      ui: undefined,
-    });
+    return JSON.stringify(withoutView(payload));
   }
 
   _rememberSavedWork() {
@@ -4401,12 +4439,15 @@ export default class NpnCritiqueReplyModal extends Component {
   // Runs a restore that arrives late from the server, without it counting
   // as a change made by the critic.
   _restoreSavedWork(restore) {
-    const changed =
-      this._savedWork !== null && this._workSnapshot() !== this._savedWork;
+    const changed = this._changedSinceSave;
     restore();
     if (!changed) {
       this._rememberSavedWork();
     }
+  }
+
+  get _changedSinceSave() {
+    return this._savedWork !== null && this._workSnapshot() !== this._savedWork;
   }
 
   // Whether closing now throws something away: a take that isn't attached
@@ -4423,7 +4464,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     return (
       (!this.draftsEnabled && this.processingExampleUploading) ||
-      (this._savedWork !== null && this._workSnapshot() !== this._savedWork)
+      this._changedSinceSave
     );
   }
 
@@ -4436,10 +4477,12 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     this._leaveCheck = true;
     try {
-      if (this.wouldLoseWork) {
+      if (this.wouldLoseWork || this._unsettled) {
+        // The answer to the save also tells whether the critique is posted.
         await this._saveDraftBeforeLeaving();
       } else if (!this._leaving) {
-        // Nothing to lose, but the draft also keeps what was on screen.
+        // Nothing to lose, but the draft also keeps what was on screen. If that
+        // hasn't changed either, nothing is sent (see DraftAutosaver).
         this._flushDraftBestEffort();
       }
       if (this._destroyed) {
@@ -4565,12 +4608,17 @@ export default class NpnCritiqueReplyModal extends Component {
   // hears of it. Staying means returning to this page's own history entry,
   // or the next press of Back would skip a page. Forward, and a jump from
   // the browser's history list, arrive here too. A browser that doesn't
-  // tell its place in the history is taken to have gone one page back.
+  // tell its place in the history is taken to have gone one page back, unless
+  // the address is still, or again, this topic's.
   _undoBack() {
-    const steps =
-      this._historyIndex === undefined
-        ? 1
-        : this._historyIndex - window.navigation.currentEntry.index;
+    const index = historyIndex();
+    let steps;
+    if (this._historyIndex === undefined || index === undefined) {
+      const address = `${window.location.pathname}/`;
+      steps = address.startsWith(`${this.topic?.url}/`) ? 0 : 1;
+    } else {
+      steps = this._historyIndex - index;
+    }
     if (steps === 0) {
       return;
     }
@@ -4600,8 +4648,24 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   _onBeforeUnload = (event) => {
+    this._saveAsPageGoes();
     if (this.wouldLoseWork) {
       event.preventDefault();
+    }
+  };
+
+  // Not when all is saved: another tab may have a newer draft by now.
+  // beforeunload leaves the request the most time to get out, but phones
+  // skip it, and may close a page that is out of sight without a word.
+  _saveAsPageGoes = () => {
+    if (!this._leaving && this._changedSinceSave) {
+      this._autosaver?.saveAsPageGoes();
+    }
+  };
+
+  _onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      this._saveAsPageGoes();
     }
   };
 
@@ -4636,7 +4700,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  // Minimize the workspace: force-save the draft, hand the session to the
+  // Minimize the workspace: save the draft, hand the session to the
   // dock service, then close. Unlike a plain close, this AWAITS the save
   // and only minimizes on success — the dock must never claim "Draft
   // saved" unless it's true. On failure we keep the workspace open and
@@ -4670,16 +4734,21 @@ export default class NpnCritiqueReplyModal extends Component {
     // the critic wrote something. Resuming looks for the draft again.
     if (!this.workPending || this.wouldLoseWork) {
       this._minimizing = true;
+      const posted = this._posted;
       try {
         await this._saveDraft();
       } catch (_e) {
         // flush() resolves even on failure (status is reported via
         // _onDraftSaveStatus); guard anyway.
       }
-      if (this._destroyed) {
+      if (this._destroyed || this._leaving) {
         return;
       }
       this._minimizing = false;
+      if (this._posted !== posted) {
+        // It turned out to be posted, so there is no draft to come back to.
+        return;
+      }
     }
 
     if (
@@ -9369,7 +9438,7 @@ export default class NpnCritiqueReplyModal extends Component {
   async retryPostWithoutVisualNotes() {
     // In an edit, going without them takes them off the posted critique.
     if (
-      this.editingPost?.npn_visual_notes &&
+      (this.editingPost?.npn_visual_notes || this._posted?.visual_notes) &&
       !(await this._ask({
         message: i18n("npn_critique_reply.modal.remove_visual_notes_confirm"),
         confirmButtonLabel: "npn_critique_reply.modal.remove_visual_notes_yes",
@@ -9387,8 +9456,10 @@ export default class NpnCritiqueReplyModal extends Component {
       return;
     }
     this.isPosting = true;
+    // The words on their way out can't be posted.
+    await this._discarding;
     const finishedTake = await this._finishVoiceNote();
-    if (this._destroyed) {
+    if (this._destroyed || this._leaving) {
       return;
     }
     this.isPosting = false;
@@ -9421,6 +9492,8 @@ export default class NpnCritiqueReplyModal extends Component {
     this._lastUploadDiagnostic = null;
     this.isPosting = true;
     this.statusMessage = null;
+    this._settling++;
+    this._withoutVisualNotes = skipVisualNotes;
 
     const selectedKey = this.selectedVersionKey;
     const includedPins = skipVisualNotes ? 0 : this.notes.length;
@@ -9435,11 +9508,19 @@ export default class NpnCritiqueReplyModal extends Component {
       });
     }
 
+    // The post to change: one that was opened for editing, or this critique's
+    // own, when it turned out to be posted without the latest changes.
+    const target = this.isEditing
+      ? { id: this.editingPost.id, text_digest: this._editedTextDigest }
+      : this._posted;
+    let sent = false;
+
     try {
       if (this._voiceNoteUnknown) {
         // The update would take a recording we don't know about off the post.
         await this._findVoiceNoteInPost(this.editingPost);
       }
+      const work = this._pressedWork;
       const { raw, visualBlocks } = await this._prepareReplyText({
         skipVisualNotes,
       });
@@ -9486,15 +9567,20 @@ export default class NpnCritiqueReplyModal extends Component {
       // field replace). New-critique mode → POST /topics/:id/replies.
       // Same payload shape; the server endpoint difference is the
       // entire branch here.
-      const response = this.isEditing
+      sent = true;
+      if (target) {
+        this._postKeys.replacePressed();
+      }
+      const response = target
         ? await updateCritiqueRequest(
-            this.editingPost.id,
+            target.id,
             raw,
             selectedKey,
             visualNotes,
             processingExamplePayload,
             voiceNotePayload,
-            this._editedTextDigest
+            target.text_digest,
+            this._postKeys.all
           )
         : await postCritiqueRequest(
             topicId,
@@ -9502,13 +9588,16 @@ export default class NpnCritiqueReplyModal extends Component {
             selectedKey,
             visualNotes,
             processingExamplePayload,
-            voiceNotePayload
+            voiceNotePayload,
+            this._postKeys.press(work)
           );
-      this._leaving = true;
       if (this._destroyed) {
         // Post was created server-side; modal is gone. MessageBus will
         // deliver the new reply to any open topic page.
         return;
+      }
+      if (!response?.post) {
+        throw new Error("The answer has no post");
       }
 
       if (this.siteSettings.npn_critique_reply_debug_enabled) {
@@ -9516,47 +9605,14 @@ export default class NpnCritiqueReplyModal extends Component {
         console.info("[npn-critique-reply] post-critique success", response);
       }
 
-      if (!this.isEditing) {
-        this.appEvents?.trigger(CRITIQUE_POSTED_EVENT, { topicId });
-      }
-
-      const topicController = getOwner(this).lookup("controller:topic");
-      const topic = topicController?.model;
-      try {
-        await topic?.postStream?.refresh?.({ refreshInPlace: true });
-      } catch (_e) {
-        // MessageBus will catch up.
-      }
-
-      const toastKey = this.isEditing
-        ? "npn_critique_reply.modal.critique_updated"
-        : includedPins > 0
-          ? "npn_critique_reply.modal.critique_posted_with_notes"
-          : "npn_critique_reply.modal.critique_posted";
-      this.toasts.success({
-        duration: "short",
-        data: { message: i18n(toastKey) },
-      });
-
-      // Post succeeded → drop the saved draft. Fire-and-forget; the
-      // toast and modal close don't depend on the delete completing.
-      this._clearDraftAfterSuccess();
-
-      // Jump to the critique we just posted so the user lands ON their new
-      // reply (Discourse scrolls to + highlights it) instead of being left
-      // at the bottom of the topic by the stream refresh. Prefer the url the
-      // server returns; fall back to building it from the topic + post
-      // number. Captured before closeModal so it survives teardown.
-      const postedNumber = response?.post?.post_number;
-      const postedUrl =
-        response?.post?.url ??
-        (topic?.url && postedNumber ? `${topic.url}/${postedNumber}` : null);
-
-      this.args.closeModal();
-
-      if (postedUrl) {
-        DiscourseURL.routeTo(postedUrl);
-      }
+      await this._finishPosted(
+        response.post,
+        target
+          ? "critique_updated"
+          : includedPins > 0
+            ? "critique_posted_with_notes"
+            : "critique_posted"
+      );
     } catch (error) {
       if (this._destroyed) {
         return;
@@ -9567,10 +9623,30 @@ export default class NpnCritiqueReplyModal extends Component {
           error.cause
         );
         this.visualNotesFailureContext = "post";
+        this._settleEarlierPress();
+      } else if (error?.jqXHR?.responseJSON?.post) {
+        // The answer to an earlier press got lost, and it was posted.
+        await this._foundPosted(error.jqXHR.responseJSON.post);
+        return;
+      } else if (sent && !wasRefused(error)) {
+        this._recordError("post_critique", error, { topicId });
+        if (target) {
+          // Sending it again does no harm.
+          this.errorMessage = i18n("npn_critique_reply.modal.update_unknown");
+          this._bringMessageIntoView();
+        } else {
+          await this._settle();
+        }
+        return;
       } else {
+        if (target === this._posted && error?.jqXHR?.status === 404) {
+          // It was deleted. The next press posts the critique again.
+          this._posted = null;
+        }
         // Server validation, rate limit, etc. — no fallback button.
         this.errorMessage = this._extractErrorMessage(error);
         this.visualNotesFailureContext = null;
+        this._settleEarlierPress();
       }
 
       this._bringMessageIntoView();
@@ -9585,6 +9661,153 @@ export default class NpnCritiqueReplyModal extends Component {
         this.isPosting = false;
         this.statusMessage = null;
       }
+    }
+  }
+
+  // No answer came back, so the critique may be posted or not. Asks the forum
+  // until it knows, and lets the critic write again after a while.
+  async _settle() {
+    this._unsettled = true;
+    // If it's posted, its draft went with it.
+    this._autosaver?.forget();
+    const search = ++this._settling;
+    this.statusMessage = i18n("npn_critique_reply.modal.checking_posted");
+    const settled = this._untilSettled(search);
+    await Promise.race([settled, wait(SETTLE_LOCK_MS)]);
+
+    if (!this._destroyed && search === this._settling) {
+      this.errorMessage = i18n("npn_critique_reply.modal.post_unknown");
+      this._bringMessageIntoView();
+    } else {
+      await settled;
+    }
+  }
+
+  // The latest press failed, but one before it still has no answer.
+  _settleEarlierPress() {
+    if (this._unsettled) {
+      const refusal = this.errorMessage;
+      this.errorMessage = `${refusal} ${i18n("npn_critique_reply.modal.post_unknown")}`;
+      this._untilSettled(++this._settling, refusal);
+    }
+  }
+
+  async _untilSettled(search, refusal) {
+    const isCurrent = () => !this._destroyed && search === this._settling;
+    let post;
+    while (post === undefined && isCurrent()) {
+      try {
+        post = await settlePost(this.topic.id, this._postKeys.pressed);
+      } catch {
+        await wait(SETTLE_AGAIN_MS);
+      }
+    }
+    if (isCurrent()) {
+      this._settling++;
+      await (post ? this._foundPosted(post) : this._foundNothing(refusal));
+    }
+  }
+
+  // Goes there, unless that would throw away what the critic did since.
+  async _foundPosted(post) {
+    this._unsettled = false;
+    if (
+      this._postKeys.isUnchangedSince(post.key, this._pressedWork) &&
+      !this._isMidway
+    ) {
+      await this._finishPosted(post, "critique_posted");
+      return;
+    }
+    this._posted = post;
+    this._announcePosted();
+    this.errorMessage = i18n("npn_critique_reply.modal.already_posted");
+    this._bringMessageIntoView();
+  }
+
+  // What a press sends.
+  get _pressedWork() {
+    const work = this._workSnapshot();
+    return this._withoutVisualNotes ? `${work} without visual notes` : work;
+  }
+
+  // The server refuses the lost request from now on, so this stays true.
+  _foundNothing(refusal) {
+    this._unsettled = false;
+    this.errorMessage =
+      refusal ?? i18n("npn_critique_reply.modal.not_posted");
+    this._bringMessageIntoView();
+  }
+
+  // Something is begun that isn't part of the critique yet: a take, an upload
+  // or the note of a mark.
+  get _isMidway() {
+    return (
+      this._voiceBusy ||
+      this.processingExampleUploading ||
+      [
+        this.pendingPinNoteText,
+        this.pendingCropPopoverText,
+        this.pendingEyePathPopoverText,
+        this.pendingAttentionPullPopoverText,
+        this.pendingStrongAreaPopoverText,
+        this.pendingDirectionArrowPopoverText,
+        this.pendingRelationshipArrowPopoverText,
+      ].some((text) => text?.trim())
+    );
+  }
+
+  // The topic page says that the critic has replied.
+  _announcePosted() {
+    if (!this.isEditing) {
+      this.appEvents?.trigger(CRITIQUE_POSTED_EVENT, {
+        topicId: this.topic?.id,
+      });
+    }
+  }
+
+  // Closes the workspace and goes to the critique.
+  async _finishPosted(post, toast) {
+    this._leaving = true;
+    this.isPosting = true;
+
+    this._announcePosted();
+    // Fire-and-forget: leaving doesn't depend on it.
+    this._clearDraftAfterSuccess();
+
+    const topic = getOwner(this).lookup("controller:topic")?.model;
+    try {
+      // On a connection that drops now, this would never settle.
+      await Promise.race([
+        topic?.postStream?.refresh?.({ refreshInPlace: true }),
+        wait(REFRESH_MS),
+      ]);
+    } catch (_e) {
+      // MessageBus will catch up.
+    }
+    if (this._destroyed) {
+      return;
+    }
+
+    this.toasts.success({
+      duration: "short",
+      data: { message: i18n(`npn_critique_reply.modal.${toast}`) },
+    });
+
+    // Jump to the critique we just posted so the user lands ON their new
+    // reply (Discourse scrolls to + highlights it) instead of being left
+    // at the bottom of the topic by the stream refresh. Prefer the url the
+    // server returns; fall back to building it from the topic + post
+    // number. Captured before closeModal so it survives teardown.
+    const postedUrl =
+      post.url ??
+      (topic?.url && post.post_number
+        ? `${topic.url}/${post.post_number}`
+        : null);
+
+    this.args.closeModal();
+
+    if (postedUrl) {
+      DiscourseURL.routeTo(postedUrl);
     }
   }
 
@@ -10206,9 +10429,14 @@ export default class NpnCritiqueReplyModal extends Component {
         this._restoreSavedWork(() => this._restorePostRaw(work));
       } else if (work) {
         this._restoreSavedWork(() => this._restoreDraft(work));
+        this._postKeys.openedWith(work);
         this.draftHasSaved = true;
       }
-      this._startWriting();
+      if (!this.isEditing) {
+        // Another tab or device may have changed it since the page loaded.
+        this._broadcastDraftChanged(!!work);
+      }
+      this._startWriting(work?.version);
     } catch (e) {
       giveUp();
       this._recordError(
@@ -10259,7 +10487,8 @@ export default class NpnCritiqueReplyModal extends Component {
     });
   }
 
-  _startWriting() {
+  // `version` is that of the draft that was loaded.
+  _startWriting(version) {
     // A press on a button took the focus, or the editor was locked for long
     // enough that a press on it went nowhere.
     const takeFocus =
@@ -10272,10 +10501,14 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.draftsEnabled) {
       this._autosaver = new DraftAutosaver({
         topicId: this.topic.id,
-        onStatus: (status, _error, payload) =>
-          this._onDraftSaveStatus(status, payload),
-        buildPayload: () => this._buildDraftPayload(),
+        onStatus: (status, _error, payload, saved) =>
+          this._onDraftSaveStatus(status, payload, saved),
+        buildPayload: () => (this._givenUp ? null : this._buildDraftPayload()),
+        stamp: (payload) => this._postKeys.save(this._workSnapshot(payload)),
       });
+      if (!this._changedSinceSave) {
+        this._autosaver.loaded(this._buildDraftPayload(), version);
+      }
       if (this.wouldLoseWork) {
         this._autosaver.schedule();
       }
@@ -10287,12 +10520,17 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
-  _onDraftSaveStatus(status, payload) {
+  _onDraftSaveStatus(status, payload, saved) {
     if (this._destroyed) {
       return;
     }
     this.draftStatus = status;
-    if (status === DRAFT_STATUS.SAVED) {
+    if (saved?.posted && !this.isPosting && !this._leaving) {
+      // Nothing is stored: the words are in the post.
+      this._savedWork = this._workSnapshot(payload);
+      this._settling++;
+      this._foundPosted(saved.posted);
+    } else if (status === DRAFT_STATUS.SAVED) {
       this._savedWork = this._workSnapshot(payload);
       if (
         this.errorMessage ===
@@ -10300,14 +10538,10 @@ export default class NpnCritiqueReplyModal extends Component {
       ) {
         this.errorMessage = null;
       }
-      const firstSave = !this.draftHasSaved;
       this.draftHasSaved = true;
-      // Tell sibling entry-points (footer Start button + OP invitation
-      // panel) that a draft now exists for this topic. Only fire on
-      // the FIRST save of the session — subsequent autosaves don't
-      // change the boolean state, and we don't want to spam listeners
-      // every ~1500ms while the user is typing.
-      if (firstSave) {
+      // With every save: core may have loaded the topic again since the last
+      // one, from before there was a draft.
+      if (!saved?.posted) {
         this._broadcastDraftChanged(true);
       }
     }
@@ -10332,6 +10566,13 @@ export default class NpnCritiqueReplyModal extends Component {
     const topicId = this.topic?.id;
     if (!topicId) {
       return;
+    }
+    // The page can have its own copy of the topic, after a visit to another one.
+    const shown = getOwner(this).lookup("controller:topic")?.model;
+    for (const topic of new Set([this.topic, shown])) {
+      if (topic?.id === topicId) {
+        rememberSavedDraft(topic, hasDraft);
+      }
     }
     this.appEvents?.trigger(DRAFT_CHANGED_EVENT, { topicId, hasDraft });
   }
@@ -11121,6 +11362,8 @@ export default class NpnCritiqueReplyModal extends Component {
     if (!entries || entries.size === 0) {
       return;
     }
+    // All of them at once: one that came later would look like a change made
+    // by the critic.
     for (const [imageIndex, transform] of entries) {
       // Record the transform so the per-image snapshot map and the
       // active-image getter both reflect it. _switchImage reads from
@@ -11130,6 +11373,8 @@ export default class NpnCritiqueReplyModal extends Component {
       } else {
         this._imageTransformsByImageIndex.set(imageIndex, { ...transform });
       }
+    }
+    for (const [imageIndex, transform] of entries) {
       // Rebake the original source. Fire-and-forget per image — the
       // tracked-Map update at the end is what triggers a re-render.
       try {
@@ -11230,13 +11475,22 @@ export default class NpnCritiqueReplyModal extends Component {
       message: i18n("npn_critique_reply.modal.drafts.discard_confirm_message"),
       confirmButtonLabel: "npn_critique_reply.modal.drafts.discard_confirm_yes",
       cancelButtonLabel: "npn_critique_reply.modal.drafts.discard_confirm_no",
-      didConfirm: () => this._performDiscardDraft(),
+      didConfirm: () => {
+        this._discarding = this._performDiscardDraft();
+      },
     });
   }
 
   async _performDiscardDraft() {
     const topicId = this.topic?.id;
     this._autosaver?.cancel?.();
+    this._settling++;
+    this._unsettled = false;
+    this.errorMessage = null;
+    // Nothing may save the work while the delete is on its way, and closing
+    // the workspace doesn't ask about it.
+    this._givenUp = true;
+    this._savedWork = null;
     // Broadcast immediately so sibling entry-points flip back to
     // "Start" copy without waiting for the DELETE round-trip.
     if (this.draftHasSaved) {
@@ -11244,7 +11498,8 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     try {
       if (topicId) {
-        await deleteServerDraft(topicId);
+        // The words go also when the connection hangs.
+        await Promise.race([deleteServerDraft(topicId), wait(DISCARD_MS)]);
       }
     } catch (_e) {
       // Network failure — still clear local state so the user isn't
@@ -11253,7 +11508,11 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._destroyed) {
       return;
     }
+    this._givenUp = false;
     this._restoringDraft = true;
+    // What comes next is another critique.
+    this._posted = null;
+    this._postKeys = new PostKeys();
     // Both writing contexts reset to a clean start.
     this.overallCritiqueText = "";
     this._activeImageNotes = "";
@@ -11323,6 +11582,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this.draftRestoreNotice = null;
     this.draftStatus = DRAFT_STATUS.IDLE;
     this.draftHasSaved = false;
+    this._rememberSavedWork();
     queueMicrotask(() => {
       this._restoringDraft = false;
     });
@@ -11330,7 +11590,8 @@ export default class NpnCritiqueReplyModal extends Component {
 
   // Called from success paths in Post Critique and Edit in Composer.
   // Stops the autosaver and removes the server-side draft, after any save
-  // that is still on its way. Failures here are silent — the
+  // that is still on its way. A draft with other words stays: another tab may
+  // have written more. Failures here are silent — the
   // worst case is a stale draft that gets garbage-collected by the
   // TTL cleanup down the line.
   async _clearDraftAfterSuccess() {
@@ -11347,7 +11608,9 @@ export default class NpnCritiqueReplyModal extends Component {
     // way, and the next page render will reconcile with the server.
     this._broadcastDraftChanged(false);
     try {
-      await deleteServerDraft(topicId);
+      if (await deleteServerDraft(topicId, this._postKeys.posted)) {
+        this._broadcastDraftChanged(true);
+      }
     } catch (_e) {
       // Silent — the toast already says "critique posted".
     }

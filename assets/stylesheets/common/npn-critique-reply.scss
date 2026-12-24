@@ -3742,6 +3742,13 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
 // Layout is row-oriented on desktop (text on the left, actions on the
 // right) and stacks cleanly on mobile.
 
+// The "Be the first to reply" theme component asks for a first critique in the
+// same place. Under their own post nobody needs that request. Without the
+// component this rule matches nothing.
+.post--current-user .first-reply-statement-wrapper {
+  display: none;
+}
+
 .npn-critique-reply-invitation-panel {
   display: flex;
   gap: 1em;
@@ -4066,6 +4073,99 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
 // instead (Esc / click-outside still exit the large view via beforeClose).
 .npn-critique-reply-modal--visual-focus .d-modal__header .modal-close {
   display: none;
+}
+
+// The way back to a critique that isn't finished: a line on Home
+// (npn-unfinished-critiques-line.gjs)...
+.npn-unfinished-critiques-line {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75em;
+  margin-bottom: 0.75em;
+  border: 1px solid var(--primary-low);
+  border-radius: var(--d-border-radius, 6px);
+  font-size: var(--font-0);
+  line-height: var(--line-height-medium);
+
+  a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.35em 0.75em;
+    box-sizing: border-box;
+  }
+
+  &__resume {
+    flex: 1;
+    gap: 0.6em;
+    min-width: 0;
+
+    .d-icon {
+      flex: none;
+    }
+
+    // A long title ends after two lines.
+    span {
+      display: -webkit-box;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+  }
+
+  &__more {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+// ...and a list on their Drafts page (npn-unfinished-critiques-list.gjs).
+.npn-unfinished-critiques {
+  margin-block: 1em 1.5em;
+
+  h3 {
+    margin: 0 0 0.25em;
+    font-size: var(--font-up-1);
+  }
+
+  ul {
+    margin: 0;
+    list-style: none;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0.75em 0;
+    border-bottom: 1px solid var(--primary-low);
+  }
+
+  &__critique {
+    flex: 1;
+    min-width: 0;
+  }
+
+  &__title {
+    display: block;
+    overflow-wrap: anywhere;
+    font-weight: bold;
+  }
+
+  &__saved {
+    color: var(--primary-medium);
+    font-size: var(--font-down-1);
+  }
+
+  .btn {
+    flex: none;
+  }
+
+  // Discourse says that there are no drafts, with these right above.
+  ~ .user-content :is(.empty-state__container, .post-list__empty-text) {
+    display: none;
+  }
 }
 
 // -- Minimized-workspace dock --------------------------------------------

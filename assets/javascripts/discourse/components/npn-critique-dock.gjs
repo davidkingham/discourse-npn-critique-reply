@@ -133,8 +133,8 @@ export default class NpnCritiqueDock extends Component {
 
   @action
   dismiss() {
-    // Hide the dock for the session without touching the draft — the
-    // footer "Resume Critique Draft" button still reopens the workspace.
+    // Hide the dock for the session without touching the draft. The button
+    // under the photograph still leads back to it.
     this.npnCritiqueWorkspace.dismiss();
   }
 

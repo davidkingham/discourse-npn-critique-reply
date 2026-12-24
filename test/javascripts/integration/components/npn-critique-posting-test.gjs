@@ -15,6 +15,7 @@ import DialogHolder from "discourse/dialog-holder/components/dialog-holder";
 import DiscourseURL from "discourse/lib/url";
 import { setupRenderingTest } from "discourse/tests/helpers/component-test";
 import pretender, { response } from "discourse/tests/helpers/create-pretender";
+import { i18n } from "discourse-i18n";
 import NpnCritiqueReplyModal from "discourse/plugins/discourse-npn-critique-reply/discourse/components/modal/npn-critique-reply-modal";
 
 const WORKSPACE = ".npn-critique-reply-modal";
@@ -148,6 +149,27 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     assert.strictEqual(this.saved.length, 1);
   });
 
+  test("the topic has no draft any more once it is posted", async function (assert) {
+    let answer;
+    pretender.delete(
+      "/npn-critique-reply/topics/1/draft.json",
+      () => new Promise((resolve) => (answer = resolve))
+    );
+    const topic = { ...TOPIC, npn_critique_reply_has_draft: true };
+    this.draft = { overall_critique_text: "The reeds glow." };
+    await this.open({ topic });
+    assert.true(topic.npn_critique_reply_has_draft);
+    find(POST).click();
+    await waitUntil(() => answer);
+    assert.false(topic.npn_critique_reply_has_draft);
+
+    // Another draft, before the forum answers.
+    topic.npn_critique_reply_has_draft = true;
+    answer(response({ success: true }));
+    await settled();
+    assert.true(topic.npn_critique_reply_has_draft);
+  });
+
   test("posting in the middle of a take includes it", async function (assert) {
     await this.open();
     await fillIn(TEXT, "The reeds glow.");
@@ -177,7 +199,9 @@ module("Integration | Component | npn critique | posting", function (hooks) {
   });
 
   test("a failure from Preview shows its message", async function (assert) {
-    pretender.post("/npn-critique-reply/topics/1/replies", serverError);
+    pretender.post("/npn-critique-reply/topics/1/replies", () =>
+      response(422, { errors: ["Slow down."] })
+    );
     await this.open();
     await fillIn(TEXT, "The reeds glow.");
     await click(`${WORKSPACE}__preview-button`);
@@ -374,5 +398,330 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     find(POST).click();
     await this.untilDone(ERROR);
     assert.true(this.saved.pop().raw.includes("A quiet frame."));
+  });
+
+  // The connection drops while the critique is on its way.
+  module("an answer that gets lost", function (nested) {
+    nested.beforeEach(function () {
+      this.presses = [];
+      this.asked = [];
+      this.deleted = [];
+      // What the forum knows, as [status, answer] for each question.
+      this.answers = [];
+      this.posted = null;
+      this.answerPress = serverError;
+
+      pretender.post("/npn-critique-reply/topics/1/replies", (request) => {
+        const press = JSON.parse(request.requestBody);
+        this.presses.push(press);
+        this.posted ??= {
+          id: 3,
+          post_number: 2,
+          url: "/t/reeds/1/2",
+          key: press.keys.at(-1),
+          text_digest: "sent",
+        };
+        return this.answerPress();
+      });
+      pretender.post(
+        "/npn-critique-reply/topics/1/replies/settle",
+        async (request) => {
+          this.asked.push(new URLSearchParams(request.requestBody).getAll("keys[]"));
+          return (this.answers.shift() ?? serverError)();
+        }
+      );
+      pretender.delete("/npn-critique-reply/topics/1/draft.json", (request) => {
+        this.deleted.push(new URLSearchParams(request.requestBody));
+        return response({ success: true, kept: false });
+      });
+      this.isPosted = () => response({ post: this.posted });
+      this.isNotPosted = () => response({ post: null });
+      this.write = async (text) => {
+        await this.open();
+        await fillIn(TEXT, text);
+      };
+      this.message = (key) =>
+        waitUntil(
+          () =>
+            find(ERROR)?.textContent.includes(
+              i18n(`npn_critique_reply.modal.${key}`)
+            ),
+          { timeout: 5000, timeoutMessage: `no ${key}` }
+        );
+      this.closed = () => waitUntil(() => !find(WORKSPACE), { timeout: 5000 });
+    });
+
+    test("takes the critic to the critique when it was posted", async function (assert) {
+      this.answers = [serverError, this.isPosted];
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.closed();
+      await settled();
+
+      assert.true(DiscourseURL.routeTo.calledOnceWith("/t/reeds/1/2"));
+      assert.strictEqual(this.presses.length, 1);
+      const [{ keys }] = this.presses;
+      assert.deepEqual(this.asked, [keys, keys]);
+      assert.strictEqual(this.deleted[0].getAll("keys[]")[0], keys[0]);
+    });
+
+    test("says so when it wasn't posted, and keeps the words", async function (assert) {
+      this.answers = [this.isNotPosted];
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.message("not_posted");
+      await settled();
+
+      assert.true(DiscourseURL.routeTo.notCalled);
+      assert.dom(TEXT).isEnabled().hasValue("The reeds glow.");
+      assert.deepEqual(this.deleted, []);
+
+      this.answerPress = () => response({ post: this.posted });
+      await click(POST);
+      assert.dom(WORKSPACE).doesNotExist();
+      const [first, second] = this.presses;
+      assert.deepEqual(second.keys.slice(0, -1), first.keys);
+    });
+
+    test("claims nothing while the forum doesn't answer", async function (assert) {
+      const nonsense = () => response({});
+      this.answers = Array(30).fill(nonsense);
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await waitUntil(() => this.asked.length > 1);
+      assert.dom(TEXT).isDisabled("no words are written that wouldn't go out");
+      await this.message("post_unknown");
+      await settled();
+
+      assert.dom(TEXT).isEnabled().hasValue("The reeds glow.");
+      assert.dom(POST).isEnabled();
+      this.answers = [this.isPosted];
+      await this.closed();
+      assert.true(DiscourseURL.routeTo.calledOnceWith("/t/reeds/1/2"));
+    });
+
+    test("doesn't leave when there are more words by now", async function (assert) {
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+      await fillIn(TEXT, "The reeds glow softly.");
+      this.answers = [this.isPosted];
+      await this.message("already_posted");
+      await settled();
+
+      assert.true(DiscourseURL.routeTo.notCalled);
+      assert.dom(TEXT).hasValue("The reeds glow softly.");
+      assert
+        .dom(POST)
+        .hasText(i18n("npn_critique_reply.modal.update_critique"));
+
+      await click(POST);
+      assert.dom(WORKSPACE).doesNotExist();
+      assert.strictEqual(this.presses.length, 1, "it isn't posted again");
+      const [update] = this.saved;
+      assert.true(update.raw.includes("The reeds glow softly."));
+      assert.strictEqual(update.text_digest, "sent");
+      assert.strictEqual(update.keys[0], this.presses[0].keys[0]);
+    });
+
+    test("doesn't leave in the middle of a take", async function (assert) {
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+      await this.record();
+      this.answers = [this.isPosted];
+      await this.message("already_posted");
+      assert.dom(`${RECORDER}__stop`).exists();
+    });
+
+    test("another press ends the search and finds the critique", async function (assert) {
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+
+      await fillIn(TEXT, "The reeds glow softly.");
+      this.answerPress = () =>
+        response(409, { errors: ["Already there."], post: this.posted });
+      await click(POST);
+      await this.message("already_posted");
+      const asked = this.asked.length;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.strictEqual(this.asked.length, asked);
+      assert.dom(TEXT).hasValue("The reeds glow softly.");
+    });
+
+    test("a press without the visual notes isn't taken for one with them", async function (assert) {
+      pretender.post("/uploads.json", serverError);
+      this.draft = {
+        schema_version: 2,
+        version: "the-draft-key.2",
+        keys: ["the-draft-key"],
+        overall_critique_text: "The reeds glow.",
+        annotations_by_image: { 0: [PIN] },
+      };
+      await this.open();
+      find(POST).click();
+      await this.untilDone(WITHOUT_VISUAL_NOTES);
+      find(WITHOUT_VISUAL_NOTES).click();
+      await this.message("post_unknown");
+      await settled();
+      assert.deepEqual(this.presses[0].draft, {
+        version: "the-draft-key.2",
+        keys: ["the-draft-key"],
+      });
+
+      pretender.post("/uploads.json", () =>
+        response({ id: 7, url: "/uploads/notes.jpg", short_url: "upload://n" })
+      );
+      this.answerPress = () =>
+        response(409, { errors: ["Already there."], post: this.posted });
+      find(POST).click();
+      await this.message("already_posted");
+      assert.dom(WORKSPACE).exists("the notes aren't in the post");
+    });
+
+    test("another press that fails doesn't end the search", async function (assert) {
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+      this.answerPress = () => response(429, { errors: ["Slow down."] });
+      await click(POST);
+      assert.dom(ERROR).includesText("Slow down.");
+      assert
+        .dom(ERROR)
+        .includesText(i18n("npn_critique_reply.modal.post_unknown"));
+
+      this.answers = [this.isNotPosted];
+      const unknown = i18n("npn_critique_reply.modal.post_unknown");
+      await waitUntil(() => !find(ERROR).textContent.includes(unknown));
+      assert.dom(ERROR).includesText("Slow down.");
+
+      this.answerPress = serverError;
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+      this.answerPress = () => response(429, { errors: ["Slow down."] });
+      await click(POST);
+      this.answers = [this.isPosted];
+      await this.closed();
+      assert.true(DiscourseURL.routeTo.calledOnceWith("/t/reeds/1/2"));
+    });
+
+    for (const [how, button] of [
+      ["minimizing", `${WORKSPACE}__minimize`],
+      ["closing", ".modal-close"],
+    ]) {
+      test(`${how} while it isn't known finds the critique as well`, async function (assert) {
+        pretender.put("/npn-critique-reply/topics/1/draft.json", () =>
+          response({ draft: { posted: this.posted } })
+        );
+        this.draft = { overall_critique_text: "The reeds glow." };
+        await this.open();
+        find(POST).click();
+        await this.message("post_unknown");
+        await settled();
+        await click(button);
+        await this.closed();
+        assert.strictEqual(this.deleted.length, 1);
+        assert.false(
+          getOwner(this).lookup("service:npn-critique-workspace").active,
+          "there is no draft to resume"
+        );
+      });
+    }
+
+    test("discarding ends the search and takes the message along", async function (assert) {
+      this.draft = {
+        schema_version: 2,
+        overall_critique_text: "The reeds glow.",
+      };
+      await this.open();
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+      getOwner(this)
+        .lookup("service:dialog")
+        .confirm = ({ didConfirm }) => didConfirm();
+      await click(`${WORKSPACE}__discard-draft`);
+      assert.dom(ERROR).doesNotExist();
+      assert.dom(TEXT).hasValue("");
+      const asked = this.asked.length;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.strictEqual(this.asked.length, asked);
+
+      await fillIn(TEXT, "Another critique.");
+      this.answerPress = () => response({ post: this.posted });
+      await click(POST);
+      const [first, second] = this.presses;
+      assert.false(second.keys.includes(first.keys[0]));
+    });
+
+    test("words that are being discarded can't be posted", async function (assert) {
+      this.draft = {
+        schema_version: 2,
+        overall_critique_text: "The reeds glow.",
+      };
+      await this.open();
+      let deleted;
+      pretender.delete(
+        "/npn-critique-reply/topics/1/draft.json",
+        () => new Promise((resolve) => (deleted = resolve))
+      );
+      getOwner(this)
+        .lookup("service:dialog")
+        .confirm = ({ didConfirm }) => didConfirm();
+      find(`${WORKSPACE}__discard-draft`).click();
+      await waitUntil(() => deleted);
+      find(POST).click();
+      deleted(response({ success: true, kept: false }));
+      await settled();
+      assert.strictEqual(this.presses.length, 0);
+      assert.dom(TEXT).isEnabled().hasValue("");
+    });
+
+    test("doesn't leave when an update may have replaced the words", async function (assert) {
+      pretender.put("/npn-critique-reply/posts/3/critique", serverError);
+      await this.write("The reeds glow.");
+      find(POST).click();
+      await this.message("post_unknown");
+      await settled();
+      await fillIn(TEXT, "The reeds glow softly.");
+      this.answers = [this.isPosted];
+      await this.message("already_posted");
+      await click(POST);
+      await this.message("update_unknown");
+
+      let draft;
+      pretender.put("/npn-critique-reply/topics/1/draft.json", (request) => {
+        draft = JSON.parse(request.requestBody).draft;
+        return response({ draft });
+      });
+      await fillIn(TEXT, "The reeds glow.");
+      await waitUntil(() => draft, { timeout: 5000 });
+      assert.false(draft.version.startsWith(this.presses[0].keys[0]));
+    });
+
+    test("an update says that it may be lost", async function (assert) {
+      pretender.put("/npn-critique-reply/posts/3/critique", serverError);
+      await this.open({
+        editingPost: {
+          id: 3,
+          raw: "The reeds glow.",
+          npn_visual_notes: {
+            schema_version: 2,
+            overall_critique_text: "The reeds glow.",
+          },
+        },
+      });
+      await fillIn(TEXT, "The reeds glow softly.");
+      await click(POST);
+      await this.message("update_unknown");
+      assert.deepEqual(this.asked, []);
+      assert.dom(TEXT).isEnabled().hasValue("The reeds glow softly.");
+    });
   });
 });

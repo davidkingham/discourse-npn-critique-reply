@@ -303,4 +303,13 @@ describe DiscourseNpnCritiqueReply::DraftNormalizer do
       )
     expect(result["ui"]).to eq("prompts_hidden" => true, "prompts_expanded" => false)
   end
+
+  it "keeps well-formed keys and versions" do
+    key = "workspace-key-0001"
+    expect(normalize("version" => "#{key}.12", "keys" => [key, "short"])).to include(
+      "version" => "#{key}.12",
+      "keys" => [key],
+    )
+    expect(normalize("version" => "12", "keys" => "x")).to include("version" => nil, "keys" => [])
+  end
 end

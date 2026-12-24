@@ -7,7 +7,7 @@
 // `npn_critique_reply_show_below_op` kill-switch ON TOP of this. That's
 // panel-specific and intentionally NOT included here.
 
-import { get } from "@ember/object";
+import { get, set } from "@ember/object";
 
 // Pipe-separated id lists (Discourse `list` settings serialize as
 // "1|2|3"). Positive integers only; tolerates empty/invalid.
@@ -47,6 +47,28 @@ export function isCritiqueTopic({ topic, siteSettings } = {}) {
 // hidden or its author deleted it. There is no photograph to work on then.
 export function isPhotographHidden(topic) {
   return !!topic && !!get(topic, "npn_critique_reply_photograph_hidden");
+}
+
+// Whether the current user has a saved draft on `topic`. The server says so when
+// the page loads, and the workspace keeps it current from then on. It is on the
+// topic because core removes a post's components while the post is far off
+// screen. Reading through `get` lets the buttons follow a change.
+export function hasSavedDraft(topic) {
+  return !!topic && !!get(topic, "npn_critique_reply_has_draft");
+}
+
+export function rememberSavedDraft(topic, hasDraft) {
+  set(topic, "npn_critique_reply_has_draft", !!hasDraft);
+}
+
+// True when the current user is the topic's author: it's their photograph.
+//
+// They may open the workspace, but nothing invites them to critique their own
+// photograph. A saved draft and a quote (to answer a critique with marks on the
+// photograph) still lead there.
+export function isOwnPhotograph({ topic, currentUser } = {}) {
+  const authorId = topic?.user_id ?? topic?.details?.created_by?.id;
+  return !!authorId && authorId === currentUser?.id;
 }
 
 // True when the current user may open the critique workspace for `topic`.

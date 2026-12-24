@@ -23,10 +23,14 @@ module DiscourseNpnCritiqueReply
     before_action :ensure_can_reply, only: %i[update destroy]
 
     # GET /npn-critique-reply/topics/:topic_id/draft
+    #
+    # The workspace asks when it opens. A draft that somebody comes back to is
+    # kept from today on.
     def show
       draft = DraftStore.fetch(user_id: current_user.id, topic_id: @topic.id)
       if draft
-        render json: { draft: draft }
+        keep_from_today(draft)
+        render json: { draft: draft.merge("version" => DraftStore.version_of(draft)) }
       else
         render json: { draft: nil }
       end
@@ -44,8 +48,16 @@ module DiscourseNpnCritiqueReply
       payload = payload.to_unsafe_h if payload.respond_to?(:to_unsafe_h)
       normalized =
         DraftNormalizer.normalize(payload, topic_id: @topic.id, user_id: current_user.id)
-      saved = DraftStore.save(user_id: current_user.id, topic_id: @topic.id, payload: normalized)
-      render json: { draft: saved }
+      # A save can arrive after the critique it belongs to was posted.
+      if (post = find_post(normalized))
+        normalized["posted"] = PostAttempt.post_json(post)
+      else
+        draft = { user_id: current_user.id, topic_id: @topic.id }
+        last_saved_at = DraftStore.fetch(**draft)&.dig("updated_at")
+        DraftStore.save_newest(**draft, payload: normalized)
+        UnfinishedCritiques.changed(current_user, last: last_saved_at)
+      end
+      render json: { draft: normalized }
     rescue => e
       # Discourse's default error wrapper turns this into a generic 500
       # without a backtrace in development.log. Log the full class +
@@ -60,13 +72,54 @@ module DiscourseNpnCritiqueReply
       raise
     end
 
+    # PUT /npn-critique-reply/topics/:topic_id/draft/view
+    #
+    # The critic changed only what is on screen. That is kept with the draft
+    # whose `version` they have, and never replaces another one: by now they may
+    # have written more on another device.
+    def update_view
+      draft = { user_id: current_user.id, topic_id: @topic.id }
+      view = params.permit(view: {}).require(:view).to_h
+      view = DraftNormalizer.normalize(view, **draft)
+      DraftStore.save_view(**draft, version: params[:version].to_s, view: view)
+      render json: success_json
+    end
+
     # DELETE /npn-critique-reply/topics/:topic_id/draft
+    #
+    # With `keys`, for a critique that was posted: only the draft with its
+    # words goes, and `kept` tells whether there is another. Without them, the
+    # critic discards whatever is there.
     def destroy
-      DraftStore.delete(user_id: current_user.id, topic_id: @topic.id)
-      render json: { success: true }
+      draft = { user_id: current_user.id, topic_id: @topic.id }
+      keys = PostAttempt.clean_keys(params[:keys])
+      if keys.present?
+        DraftStore.delete_posted(**draft, keys: keys, version: params[:version])
+      else
+        DraftStore.delete(**draft)
+      end
+      UnfinishedCritiques.changed(current_user)
+      render json: { success: true, kept: DraftStore.exists?(**draft) }
     end
 
     private
+
+    # The draft opens even if this fails, as while the forum is read-only.
+    def keep_from_today(draft)
+      DraftStore.keep(user_id: current_user.id, topic_id: @topic.id)
+      UnfinishedCritiques.changed(current_user, last: DraftStore.kept_from(draft))
+    rescue => e
+      Discourse.warn_exception(e, message: "[discourse-npn-critique-reply] draft not kept longer")
+    end
+
+    def find_post(draft)
+      post =
+        PostAttempt.find_post(
+          user_id: current_user.id,
+          keys: PostAttempt.clean_keys(DraftStore.key_of(draft["version"])),
+        )
+      post unless post && PostAttempt.deleted?(post)
+    end
 
     def find_topic
       @topic = Topic.find_by(id: params[:topic_id].to_i)

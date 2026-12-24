@@ -41,16 +41,36 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   critic can write while the saved draft loads, and it goes in front of what
   they wrote. The image tools, posting and saving wait for it. If it can't be
   loaded, the critic tries again or starts fresh, and only then is anything
-  saved over it.
+  saved over it. A draft that hasn't changed since it was loaded or saved isn't
+  saved again: the critic may have written more on another device, or discarded
+  it there. When only the view has changed, like the photograph shown, only that
+  is saved, and only if the draft on the server is still the same one. A draft
+  is kept for 30 days (a setting) after it was last saved or opened.
+- **Unfinished critiques**: while a member has a saved draft, one line on Home
+  leads back into the one saved last, with one press. All of them are on the
+  member's Drafts page, above Discourse's own, with the day each one is kept
+  until (`UnfinishedCritiques`). Only drafts on a photograph that the member can
+  still open and critique are listed, and only that member is told of them. The
+  line goes when the critique is posted or discarded, also on their other
+  devices.
 - **Edit Visual Critique**: a post-menu button reopens a posted critique for
   editing (`PostRevisor` under the hood). It can't be edited before its text
   has loaded; if that fails, the critic tries again.
 - **Leaving with unsaved work**: an edit has no draft, so every way out of a
   changed one (the X, Escape, Cancel, Back, a link, another dialog) asks first,
   with Discourse's own question. A new critique saves its draft on the way out,
-  and asks only when that fails or while a voice note is being recorded.
+  and asks only when that fails or while a voice note is being recorded. It
+  also saves as the page closes or goes out of sight, since a phone may close a
+  tab without asking.
 - **Posting while recording** ends the voice note and includes it. If it can't
   be uploaded, the critique isn't posted, and the recorder says why.
+- **Losing the connection while posting**: the workspace asks the forum what
+  became of the critique, every few seconds until it answers. If it was posted,
+  the critic goes to it, or can update it if they have changed something since.
+  If it wasn't, they are told, and it won't be posted later either. Every press
+  of Post Critique has its own key, which the post keeps, so a critique isn't
+  posted twice and is never mistaken for another. A posted critique only takes
+  along the draft that it was written from (`PostAttempt`, `DraftStore`).
 
 The reply is created through the standard `PostCreator` / `PostRevisor` (no
 guardian skipping), so critiques are ordinary posts — nothing about reading,
@@ -163,6 +183,12 @@ plugin outlets. A topic is critique-eligible when ALL of these hold
    bypass). The server decides this and the visual-notes groups, and tells the
    browser through the `current_user` serializer.
 
+**On their own photograph** a member isn't invited to critique it: no panel
+below the first post and no workspace button in the footer. With a saved draft
+there, the panel shows as "Resume your critique draft". Quoting a reply still
+offers the workspace beside the normal reply, for an answer with marks on the
+photograph.
+
 ## Configuration
 
 All settings live under **Admin → Settings → Plugins** (filter: `npn_critique`).
@@ -234,12 +260,16 @@ Small engine mounted at `/` (`config/routes.rb`):
 | Route | Purpose |
 | --- | --- |
 | `POST /npn-critique-reply/topics/:topic_id/replies` | Create a critique reply (via `PostCreator`). |
+| `POST /npn-critique-reply/topics/:topic_id/replies/settle` | What became of a critique whose answer got lost. |
 | `PUT  /npn-critique-reply/posts/:post_id/critique` | Reopen + update a posted critique (via `PostRevisor`). |
 | `GET/PUT/DELETE /npn-critique-reply/topics/:topic_id/draft` | Per-user/per-topic workspace draft CRUD. |
+| `PUT  /npn-critique-reply/topics/:topic_id/draft/view` | What is on screen, for the draft of a given version. |
 
 Post custom fields: `npn_visual_notes` (JSON annotation schema),
-`npn_processing_example`. `topic_view` serializer additions: `npn_critique_reply`
-(normalized submission metadata) and `npn_critique_reply_has_draft`.
+`npn_processing_example`, `npn_critique_key`, `npn_critique_sent_digest` and
+`npn_critique_update` (see `PostAttempt`). `topic_view` serializer additions:
+`npn_critique_reply` (normalized submission metadata) and `npn_critique_reply_has_draft`.
+`current_user` serializer addition: `npn_unfinished_critiques`.
 
 ## Installation
 

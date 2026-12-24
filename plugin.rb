@@ -106,10 +106,13 @@ after_initialize do
   require_relative "lib/discourse_npn_critique_reply/topic_metadata_reader"
   require_relative "lib/discourse_npn_critique_reply/draft_normalizer"
   require_relative "lib/discourse_npn_critique_reply/draft_store"
+  require_relative "lib/discourse_npn_critique_reply/access"
+  require_relative "lib/discourse_npn_critique_reply/unfinished_critiques"
   require_relative "lib/discourse_npn_critique_reply/visual_notes_normalizer"
   require_relative "lib/discourse_npn_critique_reply/processing_example_normalizer"
   require_relative "lib/discourse_npn_critique_reply/voice_note_normalizer"
   require_relative "lib/discourse_npn_critique_reply/posted_text"
+  require_relative "lib/discourse_npn_critique_reply/post_attempt"
   require_relative "lib/discourse_npn_critique_reply/unanswered_critics"
   require_relative "app/controllers/discourse_npn_critique_reply/critique_replies_controller"
   require_relative "app/controllers/discourse_npn_critique_reply/drafts_controller"
@@ -145,14 +148,12 @@ after_initialize do
   # already-known type is a no-op in production.
   register_topic_custom_field_type("npn_revision_images", :json)
 
-  # The photograph's data and the workspace follow the first post's visibility,
-  # as Discourse does. The post is normally on the page already; only later
-  # pages look it up.
+  # The post is normally on the page already; only later pages look it up.
   add_to_class(:topic_view_serializer, :npn_photograph_hidden?) do
     return @npn_photograph_hidden if defined?(@npn_photograph_hidden)
 
     post = object.posts.find(&:is_first_post?) || object.topic.first_post_with_deleted
-    @npn_photograph_hidden = post.blank? || post.user_deleted || !scope.can_see_post?(post)
+    @npn_photograph_hidden = DiscourseNpnCritiqueReply::Access.photograph_hidden?(post, scope)
   end
 
   # Single topic view: expose a compact, normalized critique-reply metadata
@@ -181,10 +182,7 @@ after_initialize do
     :current_user,
     :npn_critique_reply_can_critique,
     include_condition: -> { SiteSetting.npn_critique_reply_enabled },
-  ) do
-    group_ids = SiteSetting.npn_critique_reply_allowed_group_ids_map
-    group_ids.empty? || object.staff? || object.in_any_groups?(group_ids)
-  end
+  ) { DiscourseNpnCritiqueReply::Access.can_critique?(object) }
 
   add_to_serializer(
     :current_user,
@@ -194,6 +192,13 @@ after_initialize do
     object.staff? ||
       object.in_any_groups?(SiteSetting.npn_critique_reply_visual_notes_allowed_group_ids_map)
   end
+
+  # For Home and the member's own Drafts page.
+  add_to_serializer(
+    :current_user,
+    :npn_unfinished_critiques,
+    include_condition: -> { DiscourseNpnCritiqueReply::UnfinishedCritiques.enabled? },
+  ) { DiscourseNpnCritiqueReply::UnfinishedCritiques.for_page(object) }
 
   # Per-user "is there a saved critique draft for this topic?" flag.
   # The Start a Critique footer button and the OP invitation panel

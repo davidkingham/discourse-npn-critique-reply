@@ -1,5 +1,23 @@
 import { ajax } from "discourse/lib/ajax";
 
+// Longer than the forum ever takes. A connection that hangs must not hold the
+// workspace for minutes: afterwards the forum can say whether it was posted.
+const POST_MS = 30000;
+const SETTLE_MS = 8000;
+
+// Like ajax(), but it always settles. `timeout` alone isn't enough: ajax() may
+// have to fetch a new security token first, and never settles when the
+// connection drops then.
+function ajaxWithin(ms, url, options) {
+  let timer;
+  return Promise.race([
+    ajax(url, { ...options, timeout: ms, ignoreUnsent: false }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("No answer")), ms + 1000);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 // Thin wrapper around the critique-reply post endpoint. Discourse's ajax
 // helper handles CSRF, JSON serialization, and X-CSRF-Token automatically,
 // so this file is mostly here to give callers a typed boundary and a
@@ -29,6 +47,7 @@ import { ajax } from "discourse/lib/ajax";
  *   ({source, example_upload}). Server stores as the
  *   `npn_processing_example` post custom field. Pass null to skip.
  *   Same omit-when-absent pattern as visualNotes on the create path.
+ * @param {?object} press — names this press of "Post Critique", see PostKeys.
  * @returns {Promise<{success: true, post: {id, post_number, topic_id, url}}>}
  */
 export function postCritique(
@@ -37,9 +56,11 @@ export function postCritique(
   selectedImageVersionKey,
   visualNotes = null,
   processingExample = null,
-  voiceNote = null
+  voiceNote = null,
+  press = null
 ) {
   const body = {
+    ...press,
     raw,
     selected_image_version_key: selectedImageVersionKey ?? null,
   };
@@ -54,14 +75,47 @@ export function postCritique(
   if (voiceNote) {
     body.voice_note = voiceNote;
   }
-  return ajax(`/npn-critique-reply/topics/${topicId}/replies`, {
+  return ajaxWithin(POST_MS, `/npn-critique-reply/topics/${topicId}/replies`, {
     type: "POST",
     data: JSON.stringify(body),
     contentType: "application/json",
     processData: false,
     dataType: "json",
-    ignoreUnsent: false,
   });
+}
+
+/**
+ * Whether a critique was posted, after `postCritique` got no answer. If there
+ * is no post, the server also refuses a request that is still on its way.
+ *
+ * @param {number} topicId
+ * @param {string[]} keys — those of the presses, see PostKeys.
+ * @returns {Promise<?object>} the post, or null when nothing is posted. Throws
+ *   when that can't be told.
+ */
+export async function settlePost(topicId, keys) {
+  const response = await ajaxWithin(
+    SETTLE_MS,
+    `/npn-critique-reply/topics/${topicId}/replies/settle`,
+    {
+      type: "POST",
+      data: { keys },
+      dataType: "json",
+    }
+  );
+  if (response?.post === undefined) {
+    throw new Error("The answer doesn't say whether there is a post");
+  }
+  return response.post;
+}
+
+/**
+ * Whether an error is the forum's own refusal. Without one, the connection
+ * dropped, or something else answered, and the request may have worked.
+ */
+export function wasRefused(error) {
+  const status = error?.jqXHR?.status;
+  return status >= 400 && status < 500;
 }
 
 /**
@@ -100,6 +154,7 @@ export async function loadPostText(postId) {
  * @param {?string} selectedImageVersionKey
  * @param {?object} visualNotes — pass null to explicitly clear the
  *   stored payload; pass a wrapper object to replace it.
+ * @param {string[]} keys — those of this workspace, see PostKeys.
  * @returns {Promise<{success: true, post: {id, post_number, topic_id, url}}>}
  */
 export function updateCritique(
@@ -109,7 +164,8 @@ export function updateCritique(
   visualNotes = null,
   processingExample = null,
   voiceNote = null,
-  textDigest = null
+  textDigest = null,
+  keys = []
 ) {
   // Note: BOTH `visual_notes` and `processing_example` are always
   // present in the update body. Distinguishing "key absent" (preserve
@@ -127,13 +183,14 @@ export function updateCritique(
     // Which text the workspace opened. The server refuses the update when the
     // post has been changed since.
     text_digest: textDigest ?? null,
+    // Unless that was this very workspace.
+    keys,
   };
-  return ajax(`/npn-critique-reply/posts/${postId}/critique`, {
+  return ajaxWithin(POST_MS, `/npn-critique-reply/posts/${postId}/critique`, {
     type: "PUT",
     data: JSON.stringify(body),
     contentType: "application/json",
     processData: false,
     dataType: "json",
-    ignoreUnsent: false,
   });
 }

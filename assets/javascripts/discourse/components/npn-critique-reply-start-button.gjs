@@ -1,13 +1,14 @@
 import Component from "@glimmer/component";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
-import { tracked } from "@glimmer/tracking";
 import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
-import { isCritiqueEligible } from "../lib/npn-critique-reply-eligibility";
-import NpnCritiqueReplyModal, {
-  DRAFT_CHANGED_EVENT,
-} from "./modal/npn-critique-reply-modal";
+import {
+  hasSavedDraft,
+  isCritiqueEligible,
+  isOwnPhotograph,
+} from "../lib/npn-critique-reply-eligibility";
+import NpnCritiqueReplyModal from "./modal/npn-critique-reply-modal";
 
 // Renders into `topic-footer-main-buttons-before-create` (next to the native
 // Reply button). The component owns per-topic eligibility, the icon/label,
@@ -16,31 +17,6 @@ export default class NpnCritiqueReplyStartButton extends Component {
   @service siteSettings;
   @service currentUser;
   @service modal;
-  @service appEvents;
-
-  // Per-session override for the serializer-provided
-  // `topic.npn_critique_reply_has_draft`. The modal emits a
-  // DRAFT_CHANGED_EVENT whenever it creates or clears a draft, and we
-  // flip this flag so the button label updates without waiting for a
-  // page navigation. `null` means "no override — fall back to the
-  // serializer value".
-  @tracked _hasDraftOverride = null;
-
-  constructor() {
-    super(...arguments);
-    this.appEvents.on(DRAFT_CHANGED_EVENT, this, "_onDraftChanged");
-  }
-
-  willDestroy() {
-    super.willDestroy(...arguments);
-    this.appEvents.off(DRAFT_CHANGED_EVENT, this, "_onDraftChanged");
-  }
-
-  _onDraftChanged({ topicId, hasDraft } = {}) {
-    if (topicId && topicId === this.topic?.id) {
-      this._hasDraftOverride = !!hasDraft;
-    }
-  }
 
   get topic() {
     return this.args.outletArgs?.topic;
@@ -52,6 +28,13 @@ export default class NpnCritiqueReplyStartButton extends Component {
   // below-OP invitation panel, so the footer follows just the shared
   // checks — admins can dial the panel off independently.
   get eligible() {
+    // On their own photograph a member only gets the way back to a draft.
+    if (
+      !this.hasDraft &&
+      isOwnPhotograph({ topic: this.topic, currentUser: this.currentUser })
+    ) {
+      return false;
+    }
     return isCritiqueEligible({
       topic: this.topic,
       siteSettings: this.siteSettings,
@@ -59,17 +42,8 @@ export default class NpnCritiqueReplyStartButton extends Component {
     });
   }
 
-  // Flipped by the topic serializer when there's a saved server draft
-  // for the current user on this topic (see plugin.rb after_initialize).
-  // `_hasDraftOverride` lets the modal force a value at runtime when it
-  // saves or clears a draft, so the label flips without a page
-  // navigation. Override wins when set; otherwise fall back to the
-  // serializer value baked into topic JSON at page load.
   get hasDraft() {
-    if (this._hasDraftOverride !== null) {
-      return this._hasDraftOverride;
-    }
-    return !!this.topic?.npn_critique_reply_has_draft;
+    return hasSavedDraft(this.topic);
   }
 
   get label() {

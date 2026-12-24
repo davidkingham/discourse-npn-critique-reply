@@ -36,7 +36,7 @@ export default class NpnCritiqueWorkspaceService extends Service {
   // { imageIndex, imageCount, activeContext }.
   @tracked summary = null;
   // Per-session dismissal — hides the dock without touching the draft. The
-  // footer "Resume Critique Draft" button still reopens the workspace.
+  // button under the photograph still leads back to it.
   @tracked dismissed = false;
   // One-shot: set when a minimize just happened, so the dock moves focus
   // to its Resume button when it appears. Cleared after the dock consumes

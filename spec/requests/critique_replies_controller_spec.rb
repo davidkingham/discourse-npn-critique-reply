@@ -745,6 +745,293 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
     end
   end
 
+  describe "POST /npn-critique-reply/topics/:topic_id/replies/settle" do
+    it "needs a signed-in critic" do
+      post "/npn-critique-reply/topics/#{topic.id}/replies/settle.json",
+           params: { keys: ["workspace-key-0001"] }
+      expect(response.status).to eq(403)
+    end
+  end
+
+  describe "an answer that gets lost" do
+    let(:settle_endpoint) { "/npn-critique-reply/topics/#{topic.id}/replies/settle.json" }
+    let(:store) { DiscourseNpnCritiqueReply::DraftStore }
+    let(:keys) { 4.times.map { |number| "workspace-key-000#{number}" } }
+
+    before { sign_in(user) }
+
+    def press(*keys, raw: valid_raw, draft: nil)
+      post endpoint, params: { raw: raw, keys: keys, draft: draft }.compact, as: :json
+      response.parsed_body["post"]
+    end
+
+    def settle(*keys)
+      post settle_endpoint, params: { keys: keys }
+      expect(response.status).to eq(200)
+      response.parsed_body.fetch("post")
+    end
+
+    def save_draft(version, critic: user, saved_at: Time.now)
+      store.save(
+        user_id: critic.id,
+        topic_id: topic.id,
+        payload: {
+          "critique_text" => "x",
+          "version" => version,
+          "updated_at" => saved_at.utc.iso8601,
+        }.compact,
+      )
+    end
+
+    def draft?(critic = user)
+      store.exists?(user_id: critic.id, topic_id: topic.id)
+    end
+
+    it "finds the critique, and a second press brings the same one" do
+      posted = press(keys[0])
+      expect(settle(keys[0])).to eq(posted)
+      expect(posted["url"]).to eq(Post.find(posted["id"]).url)
+
+      expect { expect(press(keys[0], keys[1])).to eq(posted) }.not_to(change { Post.count })
+      expect(response.status).to eq(200)
+    end
+
+    it "asks before other words replace the posted ones" do
+      posted = press(keys[0])
+      expect {
+        expect(press(keys[0], keys[1], raw: "#{valid_raw} And more.")).to eq(posted)
+      }.not_to(change { Post.count })
+      expect(response.status).to eq(409)
+      expect(response.parsed_body["errors"]).to be_present
+
+      put "/npn-critique-reply/posts/#{posted["id"]}/critique.json",
+          params: {
+            raw: "#{valid_raw} And more.",
+            text_digest: posted["text_digest"],
+          }
+      expect(response.status).to eq(200)
+      expect(Post.find(posted["id"]).raw).to eq("#{valid_raw} And more.")
+    end
+
+    it "doesn't replace a correction that was made in the meantime" do
+      posted = press(keys[0])
+      Post.find(posted["id"]).update!(raw: "#{valid_raw} Corrected.")
+
+      put "/npn-critique-reply/posts/#{posted["id"]}/critique.json",
+          params: {
+            raw: "#{valid_raw} And more.",
+            text_digest: settle(keys[0])["text_digest"],
+          }
+      expect(response.status).to eq(409)
+    end
+
+    it "follows an update whose answer got lost too, but not one by somebody else" do
+      posted = press(keys[0])
+      update = ->(more, *own) do
+        put "/npn-critique-reply/posts/#{posted["id"]}/critique.json",
+            params: {
+              raw: "#{valid_raw}#{more}",
+              text_digest: posted["text_digest"],
+              keys: own,
+            }
+        response.status
+      end
+      expect(update.call(" More.", keys[1])).to eq(200)
+      expect(update.call(" More words.", keys[1])).to eq(200)
+      expect(update.call(" Other words.", keys[2])).to eq(409)
+      # The draft was opened again, and brings its keys.
+      expect(press(keys[2], raw: "#{valid_raw} More words.", draft: { keys: keys[0, 2] })).to eq(
+        posted,
+      )
+      expect(response.status).to eq(200)
+      expect(update.call(" Still more.", keys[0], keys[1], keys[2])).to eq(200)
+
+      Post.find(posted["id"]).update!(raw: "#{valid_raw} Corrected.")
+      expect(update.call(" The last words.", keys[2])).to eq(409)
+    end
+
+    it "knows its words again when the forum has tidied up the spaces" do
+      raw = "#{valid_raw} With\u00A0a wide\u3000space."
+      posted = press(keys[0], raw: raw)
+      expect(press(keys[0], keys[1], raw: raw)).to eq(posted)
+      put "/npn-critique-reply/posts/#{posted["id"]}/critique.json",
+          params: {
+            raw: "#{raw} And more.",
+            text_digest: posted["text_digest"],
+          }
+      expect(response.status).to eq(200)
+    end
+
+    it "refuses a request that arrives after the critic was told it isn't posted" do
+      expect(settle(keys[0])).to be_nil
+      expect { press(keys[0]) }.not_to(change { Post.count })
+      expect(response.status).to eq(409)
+      expect(response.parsed_body["post"]).to be_nil
+
+      expect(press(keys[0], keys[1])).to be_present
+      expect(settle(keys[0], keys[1])["key"]).to eq(keys[1])
+    end
+
+    it "doesn't post an earlier request that arrives after a later one" do
+      posted = press(keys[0], keys[1])
+      expect { expect(press(keys[0])).to eq(posted) }.not_to(change { Post.count })
+    end
+
+    it "leads a tab whose draft was posted from another one to that critique" do
+      posted = press(keys[1], draft: { version: "#{keys[0]}.1", keys: [keys[0]] })
+      expect(settle(keys[0])).to eq(posted)
+      expect {
+        expect(press(keys[0], keys[2], raw: "#{valid_raw} And more.")).to eq(posted)
+      }.not_to(change { Post.count })
+      expect(response.status).to eq(409)
+    end
+
+    it "still finds the critique when the topic was closed since" do
+      posted = press(keys[0])
+      topic.update!(closed: true)
+      expect(press(keys[0], keys[1])).to eq(posted)
+      expect(response.status).to eq(200)
+    end
+
+    it "never finds another critic's critique" do
+      sign_in(another_user)
+      press(keys[0])
+      sign_in(user)
+      expect(settle(keys[0])).to be_nil
+      expect(press(keys[1], raw: valid_raw)["key"]).to eq(keys[1])
+    end
+
+    it "takes no other critique by the same critic for it" do
+      press(keys[0])
+      expect(settle(keys[1])).to be_nil
+      expect { press(keys[2], raw: "Another critique, of the same photograph.") }.to change {
+        Post.count
+      }.by(1)
+    end
+
+    it "lets the critic write again after the critique was deleted" do
+      posted = press(keys[0])
+      PostDestroyer.new(Discourse.system_user, Post.find(posted["id"])).destroy
+      # A copy of the same request posts nothing.
+      expect { press(keys[0]) }.not_to(change { Post.count })
+      expect(press(keys[0], keys[1])["key"]).to eq(keys[1])
+
+      PostDestroyer.new(user, Post.find(response.parsed_body.dig("post", "id"))).destroy
+      expect(press(*keys[0..2], raw: "#{valid_raw} And more.")["key"]).to eq(keys[2])
+    end
+
+    it "doesn't lead the critic to a critique that they deleted" do
+      posted = press(keys[0])
+      PostDestroyer.new(user, Post.find(posted["id"])).destroy
+      expect(settle(keys[0])).to be_nil
+
+      update = { raw: "#{valid_raw} More.", text_digest: posted["text_digest"] }
+      put "/npn-critique-reply/posts/#{posted["id"]}/critique.json", params: update
+      expect(response.status).to eq(404)
+      expect(press(keys[0], keys[1])["key"]).to eq(keys[1])
+    end
+
+    it "lets nobody else update a critique without visual notes" do
+      posted = press(keys[0])
+      sign_in(another_user)
+      put "/npn-critique-reply/posts/#{posted["id"]}/critique.json", params: { raw: valid_raw }
+      expect(response.status).to eq(403)
+    end
+
+    it "treats nonsense as no key" do
+      expect(settle("short", "a" * 41, "workspace key 0001")).to be_nil
+      post settle_endpoint, params: { keys: { a: "b" } }
+      expect(response.parsed_body).to eq("post" => nil)
+      post endpoint, params: { raw: valid_raw, keys: ["short"], draft: "x" }
+      expect(response.status).to eq(200)
+    end
+
+    it "remembers a key that posted nothing for an hour, and not again for each question" do
+      withdrawn = ->(key) { DiscourseNpnCritiqueReply::PostAttempt.withdrawn_key(user.id, key) }
+      settle(keys[0])
+      expect(Discourse.redis.ttl(withdrawn.call(keys[0]))).to be_within(60).of(1.hour.to_i)
+      Discourse.redis.expire(withdrawn.call(keys[0]), 60)
+      settle(keys[0])
+      expect(Discourse.redis.ttl(withdrawn.call(keys[0]))).to be <= 60
+
+      settle("a" * 41, "x" * 10_000)
+      expect(Discourse.redis.exists?(withdrawn.call("a" * 41))).to eq(false)
+    end
+
+    it "keeps the keys to itself" do
+      posted = press(keys[0])
+      get "/t/#{topic.id}.json"
+      expect(response.body).not_to include(keys[0])
+      get "/posts/#{posted["id"]}.json"
+      expect(response.body).not_to include(keys[0])
+    end
+
+    describe "the draft" do
+      it "goes when it holds the posted words" do
+        save_draft("#{keys[0]}.3")
+        save_draft("#{keys[0]}.3", critic: another_user)
+        press(keys[0], raw: " ")
+        expect(draft?).to eq(true)
+
+        press(keys[0])
+        expect(draft?).to eq(false)
+        expect(draft?(another_user)).to eq(true)
+      end
+
+      it "goes when the workspace was opened with it" do
+        [nil, "#{keys[2]}.3"].each_with_index do |version, number|
+          save_draft(version)
+          get "/npn-critique-reply/topics/#{topic.id}/draft.json"
+          opened = response.parsed_body["draft"].slice("version", "keys")
+          press(keys[number], raw: "#{valid_raw} #{number}", draft: opened)
+          expect(draft?).to eq(false)
+        end
+      end
+
+      it "stays when an older tab has written more" do
+        save_draft(nil, saved_at: 2.minutes.ago)
+        get "/npn-critique-reply/topics/#{topic.id}/draft.json"
+        opened = response.parsed_body["draft"].slice("version", "keys")
+        save_draft(nil)
+        press(keys[0], draft: opened)
+        expect(draft?).to eq(true)
+      end
+
+      it "stays when another tab has written more" do
+        save_draft("#{keys[2]}.4")
+        press(keys[0], draft: { version: "#{keys[2]}.3", keys: [keys[2]] })
+        expect(response.status).to eq(200)
+        expect(draft?).to eq(true)
+      end
+
+      it "goes with an older workspace, unless a newer one saved it" do
+        save_draft(nil)
+        press
+        expect(draft?).to eq(false)
+
+        save_draft("#{keys[0]}.3")
+        press(raw: "Another critique, of the same photograph.")
+        expect(response.status).to eq(200)
+        expect(draft?).to eq(true)
+      end
+
+      it "can't hold the critique back when it won't go" do
+        save_draft("#{keys[0]}.3")
+        PluginStoreRow.stubs(:find_by).raises(ActiveRecord::StatementInvalid)
+        Discourse.expects(:warn_exception).once
+        expect { press(keys[0]) }.to change { topic.reload.posts.count }.by(1)
+        expect(response.status).to eq(200)
+      end
+
+      it "leads to the critique when it went through that press" do
+        posted = press(keys[0])
+        expect(press(keys[1], draft: { version: "#{keys[0]}.1", keys: [keys[0]] })).to eq(posted)
+        press(keys[1], raw: "#{valid_raw} More.", draft: { version: "#{keys[2]}.1", keys: keys[0, 1] })
+        expect(response.status).to eq(409)
+      end
+    end
+  end
+
   describe "PUT /npn-critique-reply/posts/:post_id/critique (edit)" do
     fab!(:author) { Fabricate(:user, trust_level: TrustLevel[2]) }
     fab!(:other_user) { Fabricate(:user, trust_level: TrustLevel[2]) }

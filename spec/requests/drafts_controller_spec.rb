@@ -23,6 +23,10 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     }
   end
 
+  def stored_draft(user_id: user.id)
+    DiscourseNpnCritiqueReply::DraftStore.fetch(user_id: user_id, topic_id: topic.id)
+  end
+
   describe "GET /npn-critique-reply/topics/:topic_id/draft" do
     context "when not signed in" do
       it "returns 403" do
@@ -62,6 +66,42 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         SiteSetting.npn_critique_reply_server_drafts_enabled = false
         get endpoint
         expect(response.status).to eq(404)
+      end
+
+      it "keeps a draft from the day it was opened last" do
+        SiteSetting.npn_critique_reply_draft_ttl_days = 30
+        put endpoint, params: { draft: valid_payload }
+        saved = stored_draft
+
+        freeze_time(29.days.from_now)
+        get endpoint
+        expect(response.parsed_body["draft"]["version"]).to eq(saved["updated_at"])
+        expect(stored_draft.except("opened_at")).to eq(saved)
+
+        freeze_time(29.days.from_now)
+        get endpoint
+        expect(response.parsed_body["draft"]["critique_text"]).to eq("Working draft text")
+
+        # A save starts them again too.
+        put endpoint, params: { draft: valid_payload }
+        freeze_time(29.days.from_now)
+        expect(stored_draft).to be_present
+        freeze_time(2.days.from_now)
+        expect(stored_draft).to eq(nil)
+      end
+
+      it "opens a draft even if that can't be noted" do
+        put endpoint, params: { draft: valid_payload }
+        DiscourseNpnCritiqueReply::DraftStore.stubs(:keep).raises("read-only")
+        get endpoint
+        expect(response.parsed_body["draft"]["critique_text"]).to eq("Working draft text")
+      end
+
+      it "saves a draft even if no page can be told" do
+        MessageBus.stubs(:publish).raises("a fault")
+        put endpoint, params: { draft: valid_payload }
+        expect(response.status).to eq(200)
+        expect(stored_draft).to be_present
       end
 
       it "ignores and prunes drafts older than the TTL" do
@@ -250,6 +290,32 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         )
       end
 
+      it "ignores a save that arrives after its critique was posted" do
+        key = "workspace-key-0001"
+        Fabricate(:post, user: user, topic: topic, custom_fields: { "npn_critique_key" => key })
+        put endpoint, params: { draft: valid_payload.merge("version" => "#{key}.1") }
+        expect(response.status).to eq(200)
+        expect(response.parsed_body.dig("draft", "posted", "key")).to eq(key)
+        get endpoint
+        expect(response.parsed_body["draft"]).to be_nil
+
+        version = "workspace-key-0002.2"
+        payload = valid_payload.merge("version" => version, "keys" => [key, "workspace-key-0002"])
+        put endpoint, params: { draft: payload }
+        get endpoint
+        expect(response.parsed_body["draft"]).to include(payload.slice("version", "keys"))
+      end
+
+      it "keeps the words of a critique that was deleted" do
+        key = "workspace-key-0001"
+        post = Fabricate(:post, user: user, topic: topic, custom_fields: { "npn_critique_key" => key })
+        PostDestroyer.new(user, post).destroy
+        put endpoint, params: { draft: valid_payload.merge("version" => "#{key}.1") }
+        expect(response.parsed_body["draft"]).not_to include("posted")
+        get endpoint
+        expect(response.parsed_body["draft"]).to be_present
+      end
+
       it "returns 403 on a closed topic for a non-staff user" do
         topic.update!(closed: true)
         put endpoint, params: { draft: valid_payload }
@@ -274,6 +340,155 @@ describe DiscourseNpnCritiqueReply::DraftsController do
     end
   end
 
+  describe "saves that overtake each other" do
+    before { sign_in(user) }
+
+    def save(text, version)
+      put endpoint,
+          params: { draft: { overall_critique_text: text, version: version } },
+          as: :json
+      expect(response.status).to eq(200)
+    end
+
+    def words
+      stored_draft["overall_critique_text"]
+    end
+
+    it "keeps the one that was sent last" do
+      save("Reeds and ice.", "0123456789abcdef.10")
+      save("Reeds.", "0123456789abcdef.9")
+      expect(words).to eq("Reeds and ice.")
+
+      save("Reeds and ice, and fog.", "0123456789abcdef.11")
+      expect(words).to eq("Reeds and ice, and fog.")
+    end
+
+    it "takes the save of another workspace, or without a version" do
+      save("Reeds and ice.", "0123456789abcdef.10")
+      save("From the phone.", "fedcba9876543210.1")
+      expect(words).to eq("From the phone.")
+      save("An older workspace.", nil)
+      expect(words).to eq("An older workspace.")
+      save("Reeds.", "0123456789abcdef.1")
+      expect(words).to eq("Reeds.")
+    end
+
+    it "takes a save after a discard" do
+      save("Reeds and ice.", "0123456789abcdef.10")
+      delete endpoint
+      save("Reeds.", "0123456789abcdef.9")
+      expect(words).to eq("Reeds.")
+    end
+  end
+
+  describe "PUT /npn-critique-reply/topics/:topic_id/draft/view" do
+    let(:view_endpoint) { "/npn-critique-reply/topics/#{topic.id}/draft/view.json" }
+    let(:view) { { "selected_image_index" => 2, "active_writing_context" => "image" } }
+
+    def save(text, version)
+      put endpoint,
+          params: { draft: { overall_critique_text: text, version: version } },
+          as: :json
+      expect(response.status).to eq(200)
+    end
+
+    def look(version, view)
+      put view_endpoint, params: { view: view, version: version }, as: :json
+    end
+
+    let(:here) { "0123456789abcdef.1" }
+    let(:elsewhere) { "fedcba9876543210.1" }
+
+    context "when signed in" do
+      before { sign_in(user) }
+
+      it "changes what is on screen and nothing else" do
+        freeze_time(3.days.ago) { save("The reeds glow.", here) }
+        before = stored_draft
+
+        look(
+          here,
+          view.merge(
+            "ui" => {
+              "prompts_expanded" => true,
+            },
+            "overall_critique_text" => "Other words.",
+            "keys" => ["0123456789abcdef"],
+          ),
+        )
+        expect(response.status).to eq(200)
+        expect(stored_draft).to eq(before.merge(view).merge("ui" => { "prompts_expanded" => true }))
+      end
+
+      it "leaves a draft alone that was saved again since" do
+        save("The reeds glow.", here)
+        save("The reeds glow, and the ice holds.", elsewhere)
+        before = stored_draft
+
+        look(here, view)
+        expect(response.status).to eq(200)
+        expect(stored_draft).to eq(before)
+      end
+
+      it "leaves a draft alone that is saved in this very moment" do
+        save("The reeds glow.", here)
+        store = DiscourseNpnCritiqueReply::DraftStore
+        store
+          .expects(:version_of)
+          .with do
+            newer = { "overall_critique_text" => "The ice holds." }
+            store.save(user_id: user.id, topic_id: topic.id, payload: newer)
+          end
+          .returns(here)
+
+        look(here, view)
+        expect(stored_draft).to eq("overall_critique_text" => "The ice holds.")
+      end
+
+      it "doesn't bring a discarded draft back" do
+        save("The reeds glow.", here)
+        delete endpoint
+        look(here, view)
+        expect(response.status).to eq(200)
+        expect(stored_draft).to eq(nil)
+      end
+
+      it "works for a draft from before there were versions" do
+        save("The reeds glow.", nil)
+        get endpoint
+        look(response.parsed_body["draft"]["version"], view)
+        expect(stored_draft["selected_image_index"]).to eq(2)
+      end
+
+      it "takes nothing that isn't there or isn't allowed" do
+        save("The reeds glow.", here)
+        put view_endpoint, params: { version: here }, as: :json
+        expect(response.status).to eq(400)
+        look(here, view.merge("project_view" => "elsewhere", "ui" => { "other" => 1 }))
+        expect(stored_draft).to include("project_view" => "wall", "ui" => {})
+      end
+
+      it "never reaches the draft of somebody else" do
+        save("The reeds glow.", here)
+        sign_in(other_user)
+        look(here, view)
+        expect(stored_draft["selected_image_index"]).to eq(0)
+        expect(stored_draft(user_id: other_user.id)).to eq(nil)
+      end
+
+      it "refuses a topic they can't see" do
+        topic.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
+        look(here, view)
+        expect(response.status).to eq(403)
+      end
+    end
+
+    it "is only for members" do
+      look(here, view)
+      expect(response.status).to eq(403)
+    end
+  end
+
   describe "DELETE /npn-critique-reply/topics/:topic_id/draft" do
     context "when signed in" do
       before { sign_in(user) }
@@ -284,6 +499,17 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         expect(response.status).to eq(200)
         get endpoint
         expect(response.parsed_body["draft"]).to be_nil
+      end
+
+      it "removes only the draft of the critique that was posted" do
+        version = "workspace-key-0001.2"
+        put endpoint, params: { draft: valid_payload.merge("version" => version) }
+
+        delete endpoint, params: { keys: ["workspace-key-0002"], version: "" }
+        expect(response.parsed_body["kept"]).to eq(true)
+
+        delete endpoint, params: { keys: ["workspace-key-0002"], version: version }
+        expect(response.parsed_body["kept"]).to eq(false)
       end
 
       it "is idempotent when no draft exists" do
@@ -297,6 +523,74 @@ describe DiscourseNpnCritiqueReply::DraftsController do
         delete endpoint
         expect(response.status).to eq(403)
       end
+    end
+  end
+
+  # Home and the Drafts page of every open tab.
+  describe "telling the member's open pages" do
+    let(:channel) { "/npn-unfinished-critiques/#{user.id}" }
+
+    before { sign_in(user) }
+
+    def heard(&)
+      messages = MessageBus.track_publish(channel, &)
+      expect(messages.map(&:user_ids).uniq).to eq([[user.id]]) if messages.any?
+      messages.map { |message| message.data[:list].pluck(:topic_id) }
+    end
+
+    it "happens when a draft is new and when it is discarded" do
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id]])
+      expect(heard { delete endpoint }).to eq([[]])
+    end
+
+    it "happens once in a while during writing" do
+      freeze_time
+      put endpoint, params: { draft: valid_payload }
+
+      freeze_time(30.seconds.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([])
+
+      freeze_time(2.minutes.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id]])
+    end
+
+    it "happens when the member goes on with an older draft, which comes first now" do
+      newer = Fabricate(:post).topic
+      freeze_time
+      put endpoint, params: { draft: valid_payload }
+      freeze_time(1.day.from_now)
+      put "/npn-critique-reply/topics/#{newer.id}/draft.json", params: { draft: valid_payload }
+
+      freeze_time(1.day.from_now)
+      expect(heard { get endpoint }).to eq([[newer.id, topic.id]])
+      freeze_time(5.seconds.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([[topic.id, newer.id]])
+      freeze_time(5.seconds.from_now)
+      expect(heard { put endpoint, params: { draft: valid_payload } }).to eq([])
+    end
+
+    it "happens when a draft is opened, which keeps it longer" do
+      freeze_time
+      put endpoint, params: { draft: valid_payload }
+
+      freeze_time(1.day.from_now)
+      expect(heard { get endpoint }).to eq([[topic.id]])
+      expect(heard { get endpoint }).to eq([])
+    end
+
+    it "happens when the critique is posted" do
+      put endpoint, params: { draft: valid_payload.merge("version" => "#{"a" * 20}.1") }
+      heard_topics =
+        heard do
+          post "/npn-critique-reply/topics/#{topic.id}/replies.json",
+               params: {
+                 raw: "The light holds my eye on the ridge.",
+                 keys: ["a" * 20],
+               },
+               as: :json
+          expect(response.status).to eq(200)
+        end
+      expect(heard_topics).to eq([[]])
     end
   end
 

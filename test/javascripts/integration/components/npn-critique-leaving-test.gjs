@@ -8,6 +8,7 @@ import {
   triggerEvent,
   triggerKeyEvent,
   waitFor,
+  waitUntil,
 } from "@ember/test-helpers";
 import { module, test } from "qunit";
 import sinon from "sinon";
@@ -25,6 +26,8 @@ const QUESTION = ".dialog-body";
 const DISCARD = ".dialog-footer .btn-danger";
 const STAY = ".dialog-footer .btn-default";
 const OK = ".dialog-footer .btn-primary";
+const DISCARD_DRAFT = `${WORKSPACE}__discard-draft`;
+const MINIMIZE = `${WORKSPACE}__minimize`;
 
 const METADATA = {
   image_versions: {
@@ -207,17 +210,17 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
   });
 
   test("staying returns to the page's own place in the history", async function (assert) {
-    const at = (index) =>
+    const at = (index, url = window.location.href) =>
       Object.defineProperty(window.navigation, "currentEntry", {
         configurable: true,
-        value: { index },
+        value: { index, url },
       });
     const go = sinon.stub(window.history, "go");
     // The router hears of Back and Forward inside the browser's own event.
     const router = () => this.changeRoute();
     window.addEventListener("popstate", router);
-    const arriveAt = async (index) => {
-      at(index);
+    const arriveAt = async (index, url) => {
+      at(index, url);
       await triggerEvent(window, "popstate");
     };
 
@@ -238,6 +241,51 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
         await arriveAt(5);
         assert.dom(QUESTION).doesNotExist("returning doesn't ask");
       }
+
+      go.resetHistory();
+      await arriveAt(4);
+      await arriveAt(5);
+      await click(STAY);
+      assert.false(go.called, "Forward already led back while it asked");
+    } finally {
+      window.removeEventListener("popstate", router);
+      delete window.navigation.currentEntry;
+    }
+  });
+
+  test("staying in a private Safari window", async function (assert) {
+    // It goes on naming the page that was loaded first.
+    const named = { index: 1, url: "https://example.com/latest" };
+    Object.defineProperty(window.navigation, "currentEntry", {
+      configurable: true,
+      value: named,
+    });
+    const go = sinon.stub(window.history, "go");
+    const router = () => this.changeRoute();
+    window.addEventListener("popstate", router);
+    const topic = { ...TOPIC, url: "/t/frosted-reeds/1" };
+
+    try {
+      await this.open({ topic, editingPost: { id: 3 } });
+      await fillIn(TEXT, "The reeds glow softly.");
+
+      await triggerEvent(window, "popstate");
+      await click(STAY);
+      assert.deepEqual(go.lastCall?.args, [1], "Back to another page");
+      await triggerEvent(window, "popstate");
+
+      named.url = window.location.href;
+      await triggerEvent(window, "popstate");
+      await click(STAY);
+      assert.deepEqual(go.args, [[1], [1]], "Back to the page it names");
+      await triggerEvent(window, "popstate");
+
+      named.url = "https://example.com/latest";
+      topic.url = window.location.pathname;
+      await triggerEvent(window, "popstate");
+      await triggerEvent(window, "popstate");
+      await click(STAY);
+      assert.strictEqual(go.callCount, 2, "Back, and Forward again");
     } finally {
       window.removeEventListener("popstate", router);
       delete window.navigation.currentEntry;
@@ -326,6 +374,254 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
     await click(`${WORKSPACE} .modal-close`);
     assert.dom(QUESTION).doesNotExist("the draft keeps the text");
     assert.dom(WORKSPACE).doesNotExist();
+  });
+
+  test("a new critique is saved as the page goes away", async function (assert) {
+    const saved = [];
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    pretender.get(URL, () => response({ draft: null }));
+    pretender.put(URL, ({ requestBody }) => {
+      saved.push(JSON.parse(requestBody).draft.overall_critique_text);
+      return response({ draft: {} });
+    });
+    const visibility = sinon.stub(document, "visibilityState");
+    const show = (state) => {
+      visibility.value(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const ways = {
+      "closing the tab": () => window.dispatchEvent(new Event("pagehide")),
+      "another app": () => show("hidden"),
+      "a warning first": () => {
+        const unload = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(unload);
+        assert.true(unload.defaultPrevented, "the browser still asks");
+      },
+    };
+
+    await this.open();
+    Object.values(ways)
+      .slice(0, 2)
+      .forEach((leave) => leave());
+    assert.deepEqual(saved, [], "an empty one isn't");
+
+    for (const [way, leave] of Object.entries(ways)) {
+      const text = `The reeds glow. ${way}`;
+      // Not the helper: that waits until the timer has saved it.
+      find(TEXT).value = text;
+      find(TEXT).dispatchEvent(new Event("input"));
+      leave();
+      await waitUntil(() => saved.length, { timeout: 500 });
+      assert.deepEqual(saved.splice(0), [text], way);
+      await settled();
+
+      show("visible");
+      show("hidden");
+      window.dispatchEvent(new Event("pagehide"));
+      await settled();
+      assert.deepEqual(saved, [], "and nothing goes over it once it is saved");
+    }
+
+    await click(`${WORKSPACE} .modal-close`);
+    saved.length = 0;
+    window.dispatchEvent(new Event("pagehide"));
+    assert.deepEqual(saved, [], "a closed workspace doesn't listen");
+  });
+
+  test("an untouched critique leaves its draft alone", async function (assert) {
+    const photograph = (index) => ({
+      index,
+      label: `Image ${index + 1}`,
+      url: "/images/d-logo-sketch.png",
+    });
+    const metadata = {
+      ...METADATA,
+      submission_images: [photograph(0), photograph(1)],
+    };
+    const pin = {
+      id: "p1",
+      kind: "pin",
+      number: 1,
+      x_pct: 40,
+      y_pct: 40,
+      image_index: 1,
+    };
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    const saved = [];
+    const views = [];
+    pretender.get(URL, () =>
+      response({
+        draft: {
+          version: "a.1",
+          overall_critique_text: "The reeds glow.\n\n* soft\n* quiet\n",
+          image_notes_by_image: { 1: "Strong line. [1]" },
+          annotations_by_image: { 1: [pin] },
+          image_transform: { rotation: 180 },
+          image_transforms_by_image: { 1: { rotation: 90 } },
+        },
+      })
+    );
+    pretender.put(URL, ({ requestBody }) => {
+      saved.push(JSON.parse(requestBody).draft);
+      return response({ draft: {} });
+    });
+    pretender.put(
+      "/npn-critique-reply/topics/1/draft/view.json",
+      ({ requestBody }) => {
+        views.push(JSON.parse(requestBody));
+        return response({ success: "OK" });
+      }
+    );
+    const ways = {
+      "the X": () => click(`${WORKSPACE} .modal-close`),
+      Cancel: () => click(`${WORKSPACE}__cancel`),
+      Minimize: () => click(MINIMIZE),
+      "another modal": () => {
+        this.modal.show(OtherModal);
+        return settled();
+      },
+      "a route change": () => this.changeRoute(),
+    };
+    const open = () => this.open({ metadata });
+
+    for (const [way, leave] of Object.entries(ways)) {
+      await open();
+      await leave();
+      assert.deepEqual(saved, [], way);
+      this.modal.close();
+      await settled();
+    }
+
+    await open();
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    await click(`${WORKSPACE} .modal-close`);
+    assert.deepEqual(saved, [], "staying open");
+    assert.deepEqual(views, []);
+
+    await open();
+    await fillIn(TEXT, "The reeds glow softly.");
+    await waitUntil(() => saved.length === 1, { timeout: 4000 });
+    await settled();
+    await click(`${WORKSPACE} .modal-close`);
+    assert.strictEqual(saved.length, 1, "saved before");
+
+    await open();
+    await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
+    await click(`${WORKSPACE} .modal-close`);
+    assert.strictEqual(saved.length, 1, "another photograph is on screen");
+    assert.strictEqual(views.length, 1, "which is kept");
+    assert.strictEqual(views[0].version, "a.1");
+    assert.strictEqual(views[0].view.selected_image_index, 1);
+    assert.false("overall_critique_text" in views[0].view);
+
+    await open();
+    await click(`${WORKSPACE}__image-picker-pill:nth-of-type(3)`);
+    await fillIn(TEXT, "The reeds glow at dawn.");
+    await click(`${WORKSPACE} .modal-close`);
+    assert.strictEqual(views.length, 1, "with new words, all of it is saved");
+    assert.strictEqual(saved.length, 2);
+    assert.strictEqual(saved[1].selected_image_index, 1);
+    assert.strictEqual(
+      saved[1].overall_critique_text,
+      "The reeds glow at dawn."
+    );
+    assert.deepEqual(saved[1].image_notes_by_image, { 1: "Strong line. [1]" });
+    assert.strictEqual(saved[1].annotations.length, 1);
+  });
+
+  test("a discarded critique isn't there when it is opened at once", async function (assert) {
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    let draft = { overall_critique_text: "The reeds glow." };
+    let finishDelete;
+    pretender.get(URL, () => response({ draft }));
+    pretender.delete(URL, () => {
+      return new Promise((resolve) => {
+        finishDelete = () => {
+          draft = null;
+          resolve(response({ success: true }));
+        };
+      });
+    });
+
+    await this.open();
+    find(DISCARD_DRAFT).click();
+    await waitFor(OK);
+    find(OK).click();
+    await waitUntil(() => finishDelete);
+    find(`${WORKSPACE} .modal-close`).click();
+    await waitUntil(() => !find(WORKSPACE));
+
+    this.modal.show(NpnCritiqueReplyModal, {
+      model: { topic: TOPIC, metadata: METADATA },
+    });
+    await waitFor(TEXT);
+    finishDelete();
+    await settled();
+    assert.dom(TEXT).hasValue("");
+  });
+
+  test("a discarded critique isn't saved as the page goes away", async function (assert) {
+    const calls = [];
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    let finishDelete;
+    pretender.get(URL, () =>
+      response({ draft: { overall_critique_text: "The reeds glow." } })
+    );
+    pretender.put(URL, () => {
+      calls.push("save");
+      return response({ draft: {} });
+    });
+    pretender.delete(URL, () => {
+      calls.push("delete");
+      return new Promise((resolve) => (finishDelete = resolve));
+    });
+
+    await this.open();
+    find(TEXT).value = "The reeds glow softly.";
+    find(TEXT).dispatchEvent(new Event("input"));
+    find(DISCARD_DRAFT).click();
+    await waitFor(OK);
+    find(OK).click();
+    await waitUntil(() => finishDelete);
+    window.dispatchEvent(new Event("pagehide"));
+    finishDelete(response({ success: true }));
+    await settled();
+    assert.deepEqual(calls, ["delete"]);
+
+    find(TEXT).value = "Quiet water.";
+    find(TEXT).dispatchEvent(new Event("input"));
+    window.dispatchEvent(new Event("pagehide"));
+    await waitUntil(() => calls.length === 2, { timeout: 500 });
+    assert.deepEqual(calls, ["delete", "save"], "new words are");
+    await settled();
+  });
+
+  test("a discarded critique isn't saved as the workspace closes", async function (assert) {
+    const calls = [];
+    const URL = "/npn-critique-reply/topics/1/draft.json";
+    let finishDelete;
+    pretender.get(URL, () =>
+      response({ draft: { overall_critique_text: "The reeds glow." } })
+    );
+    pretender.put(URL, () => {
+      calls.push("save");
+      return response({ draft: {} });
+    });
+    pretender.delete(URL, () => {
+      calls.push("delete");
+      return new Promise((resolve) => (finishDelete = resolve));
+    });
+
+    await this.open();
+    find(DISCARD_DRAFT).click();
+    await waitFor(OK);
+    find(OK).click();
+    await waitUntil(() => finishDelete);
+    find(`${WORKSPACE} .modal-close`).click();
+    await waitUntil(() => !find(WORKSPACE));
+    finishDelete(response({ success: true }));
+    await settled();
+    assert.deepEqual(calls, ["delete"]);
   });
 
   test("a new critique asks when its draft can't be saved", async function (assert) {

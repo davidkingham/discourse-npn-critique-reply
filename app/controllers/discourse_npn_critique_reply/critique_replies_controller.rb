@@ -18,7 +18,7 @@ module DiscourseNpnCritiqueReply
     # POST /npn-critique-reply/topics/:topic_id/replies
     def create
       topic_id = params.require(:topic_id).to_i
-      raw = params[:raw].to_s.strip
+      raw = submitted_raw
 
       if raw.blank?
         render_json_error I18n.t("npn_critique_reply.errors.empty_raw"), status: 422
@@ -28,43 +28,46 @@ module DiscourseNpnCritiqueReply
       topic = Topic.find_by(id: topic_id)
       raise Discourse::NotFound unless topic
 
-      # Explicit Guardian check gives a clean 403 with a friendly message;
-      # PostCreator would also refuse, but with a less specific error.
-      unless guardian.can_create_post_on_topic?(topic)
-        error = guardian.can_see?(topic) && topic.closed? ? "topic_closed" : "cannot_reply"
-        render_json_error I18n.t("npn_critique_reply.errors.#{error}"), status: 403
-        return
+      @keys = PostAttempt.clean_keys(params[:keys])
+      # An older workspace sends no keys.
+      return create_post(topic, raw) if @keys.empty?
+
+      PostAttempt.in_turn(user_id: current_user.id, topic_id: topic.id) do
+        earlier_keys = @keys[...-1] + PostAttempt.clean_keys(opened_draft[:keys])
+        post = find_own_post(@keys + earlier_keys)
+        # It was deleted since, and the critic posts again.
+        post = nil if post && PostAttempt.deleted?(post) && post_key(post) != @keys.last
+        if post && sent?(post, raw)
+          render_post(post)
+        elsif post
+          # Other text could only replace the critique, so the critic is asked.
+          render_changed_since(post)
+        elsif PostAttempt.withdrawn?(user_id: current_user.id, key: @keys.last)
+          render_json_error I18n.t("npn_critique_reply.errors.withdrawn"), status: 409
+        elsif (post = create_post(topic, raw))
+          PostAttempt.withdraw(user_id: current_user.id, keys: earlier_keys, post: post)
+        end
       end
+    end
 
-      creator = PostCreator.new(current_user, raw: raw, topic_id: topic.id)
-      post = creator.create
+    # POST /npn-critique-reply/topics/:topic_id/replies/settle
+    #
+    # For a workspace that got no answer: the post, if there is one. If not,
+    # there won't be one either, so the critic can be told that it isn't posted.
+    def settle
+      RateLimiter.new(current_user, "npn_critique_settle", 60, 1.minute).performed!
 
-      if creator.errors.present?
-        render_json_error creator.errors.full_messages.join(". "), status: 422
-        return
-      end
+      keys = PostAttempt.clean_keys(params[:keys])
+      post =
+        PostAttempt.in_turn(user_id: current_user.id, topic_id: params[:topic_id].to_i) do
+          found = find_own_post(keys)
+          # Nobody can go to a post that was deleted, and the words must stay.
+          found = nil if found && PostAttempt.deleted?(found)
+          PostAttempt.withdraw(user_id: current_user.id, keys: keys) unless found
+          found
+        end
 
-      unless post
-        # PostCreator can return nil without populating errors in odd
-        # edge cases (e.g. a model callback aborts silently). Surface a
-        # generic message so the modal never gets a 200 with no post.
-        render_json_error I18n.t("npn_critique_reply.errors.create_failed"), status: 422
-        return
-      end
-
-      attach_visual_notes(post, params[:visual_notes], topic_id: topic.id)
-      attach_processing_example(post, params[:processing_example], topic: topic)
-      attach_voice_note(post, params[:voice_note])
-
-      render json: {
-        success: true,
-        post: {
-          id: post.id,
-          post_number: post.post_number,
-          topic_id: topic.id,
-          url: post.url,
-        },
-      }
+      render json: { post: post && post_json(post) }
     end
 
     # PUT /npn-critique-reply/posts/:post_id/critique
@@ -79,7 +82,7 @@ module DiscourseNpnCritiqueReply
     # metadata to arbitrary posts.
     def update
       post_id = params.require(:post_id).to_i
-      raw = params[:raw].to_s.strip
+      raw = submitted_raw
 
       if raw.blank?
         render_json_error I18n.t("npn_critique_reply.errors.empty_raw"), status: 422
@@ -87,7 +90,7 @@ module DiscourseNpnCritiqueReply
       end
 
       post = Post.find_by(id: post_id)
-      raise Discourse::NotFound unless post
+      raise Discourse::NotFound if post.nil? || post.user_deleted
 
       # Only the author (or staff) — guard against editing someone
       # else's critique even if they happen to have edit permissions
@@ -101,9 +104,11 @@ module DiscourseNpnCritiqueReply
       # this endpoint, bypassing the create path entirely. A post
       # qualifies if it carries EITHER the visual-notes payload OR the
       # processing-example payload — both flavours of plugin-created
-      # critique should be reopenable here.
+      # critique should be reopenable here — or the key of the press that
+      # posted it (see PostAttempt).
       if post.custom_fields["npn_visual_notes"].blank? &&
-           post.custom_fields["npn_processing_example"].blank?
+           post.custom_fields["npn_processing_example"].blank? &&
+           post.custom_fields[PostAttempt::KEY_FIELD].blank?
         raise Discourse::InvalidAccess
       end
 
@@ -114,9 +119,12 @@ module DiscourseNpnCritiqueReply
       guardian.ensure_can_edit!(post)
 
       # Someone corrected the post after the workspace had opened it. An update
-      # that was sent again, because its answer got lost, may go through.
+      # that is sent again, because its answer got lost, may go through, also
+      # with more words.
       digest = params[:text_digest].presence
-      if digest && digest != PostedText.digest(post.raw) && raw != post.raw
+      keys = PostAttempt.clean_keys(params[:keys])
+      if digest && digest != PostedText.digest(post.raw) && raw != post.raw &&
+           !PostAttempt.last_updated_by?(post, keys)
         render_json_error I18n.t("npn_critique_reply.errors.changed_meanwhile"), status: 409
         return
       end
@@ -137,22 +145,124 @@ module DiscourseNpnCritiqueReply
         return
       end
 
+      PostAttempt.remember_update(post, keys)
       sync_visual_notes_for_update(post)
       sync_processing_example_for_update(post)
       sync_voice_note_for_update(post)
 
-      render json: {
-        success: true,
-        post: {
-          id: post.id,
-          post_number: post.post_number,
-          topic_id: post.topic_id,
-          url: post.url,
-        },
-      }
+      render_post(post)
     end
 
     private
+
+    # As PostCreator and PostRevisor save it, so that it can be compared.
+    def submitted_raw
+      TextCleaner.normalize_whitespaces(params[:raw].to_s).strip
+    end
+
+    def find_own_post(keys)
+      attempt = { user_id: current_user.id, keys: keys }
+      PostAttempt.find_post(**attempt) || PostAttempt.find_later_post(**attempt)
+    end
+
+    # The draft that the workspace was opened with, as { version, keys }.
+    def opened_draft
+      params[:draft].is_a?(ActionController::Parameters) ? params[:draft] : {}
+    end
+
+    def post_key(post)
+      post.custom_fields[PostAttempt::KEY_FIELD]
+    end
+
+    # Whether the post was made with this very text, or has it by now.
+    def sent?(post, raw)
+      post.raw == raw ||
+        post.custom_fields[PostAttempt::DIGEST_FIELD] == PostedText.digest(raw)
+    end
+
+    def render_changed_since(post)
+      render json: {
+               errors: [I18n.t("npn_critique_reply.errors.already_posted")],
+               post: post_json(post),
+             },
+             status: :conflict
+    end
+
+    # Renders the answer, and returns the post if there is one.
+    def create_post(topic, raw)
+      # Explicit Guardian check gives a clean 403 with a friendly message;
+      # PostCreator would also refuse, but with a less specific error.
+      unless guardian.can_create_post_on_topic?(topic)
+        error = guardian.can_see?(topic) && topic.closed? ? "topic_closed" : "cannot_reply"
+        render_json_error I18n.t("npn_critique_reply.errors.#{error}"), status: 403
+        return
+      end
+
+      creator =
+        PostCreator.new(
+          current_user,
+          raw: raw,
+          topic_id: topic.id,
+          # Saved together with the post.
+          custom_fields: attempt_fields(raw),
+        )
+      post = creator.create
+
+      if creator.errors.present?
+        render_json_error creator.errors.full_messages.join(". "), status: 422
+        return
+      end
+
+      unless post
+        # PostCreator can return nil without populating errors in odd
+        # edge cases (e.g. a model callback aborts silently). Surface a
+        # generic message so the modal never gets a 200 with no post.
+        render_json_error I18n.t("npn_critique_reply.errors.create_failed"), status: 422
+        return
+      end
+
+      attach_visual_notes(post, params[:visual_notes], topic_id: topic.id)
+      attach_processing_example(post, params[:processing_example], topic: topic)
+      attach_voice_note(post, params[:voice_note])
+
+      delete_posted_draft(topic)
+      render_post(post)
+      post
+    end
+
+    def delete_posted_draft(topic)
+      DraftStore.delete_posted(
+        user_id: current_user.id,
+        topic_id: topic.id,
+        keys: @keys,
+        version: opened_draft[:version],
+      )
+      UnfinishedCritiques.changed(current_user)
+    rescue => e
+      # The critique is posted. A draft that stays behind does no harm.
+      Discourse.warn_exception(
+        e,
+        message: "[discourse-npn-critique-reply] failed to delete the draft " \
+          "of a posted critique (topic=#{topic.id})",
+      )
+    end
+
+    def attempt_fields(raw)
+      return if @keys.empty?
+
+      {
+        PostAttempt::KEY_FIELD => @keys.last,
+        PostAttempt::DIGEST_FIELD => PostedText.digest(raw),
+      }
+    end
+
+    def render_post(post)
+      render json: { success: true, post: post_json(post) }
+    end
+
+    def post_json(post)
+      PostAttempt.post_json(post)
+    end
 
     # Edit-mode visual-notes reconciliation. The client always sends a
     # `visual_notes` key in update payloads; the value distinguishes
