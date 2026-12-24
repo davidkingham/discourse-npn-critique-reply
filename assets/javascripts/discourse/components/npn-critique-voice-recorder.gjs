@@ -1,12 +1,16 @@
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
+import { on } from "@ember/modifier";
 import { action } from "@ember/object";
+import didInsert from "@ember/render-modifiers/modifiers/did-insert";
+import { schedule } from "@ember/runloop";
 import { service } from "@ember/service";
 import { lookupUncachedUploadUrls } from "pretty-text/upload-short-url";
 import { ajax } from "discourse/lib/ajax";
 import { extractError } from "discourse/lib/ajax-error";
 import getURL from "discourse/lib/get-url";
 import DButton from "discourse/ui-kit/d-button";
+import dConcatClass from "discourse/ui-kit/helpers/d-concat-class";
 import { i18n } from "discourse-i18n";
 import { uploadVisualNotesBlob } from "../lib/npn-critique-reply-visual-notes";
 import {
@@ -63,6 +67,8 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   _discardOnStop = false;
   _takeOpen = false;
   _destroyed = false;
+  _element = null;
+  _usesKeyboard = false;
 
   willDestroy() {
     super.willDestroy(...arguments);
@@ -77,6 +83,7 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   }
 
   set phase(phase) {
+    this._keepFocus();
     this._phase = phase;
     this.args.onBusyChange?.(
       this.isRecording || this.isUploading,
@@ -115,11 +122,34 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     return this.isIdle && !this.args.voiceNote;
   }
 
+  // There is more to show than the button.
+  get isOpen() {
+    return !this.showRecordButton || !!this.errorMessage;
+  }
+
   get recordingLabel() {
     return i18n("npn_critique_reply.modal.voice_note.recording", {
       elapsed: formatVoiceNoteTime(this.elapsedSeconds),
       max: formatVoiceNoteTime(this.maxSeconds),
     });
+  }
+
+  // For screen readers: that a take has started, and that it has ended. The
+  // time in `recordingLabel` would be read out every second.
+  get announcement() {
+    if (this.isRequesting) {
+      return i18n("npn_critique_reply.modal.voice_note.requesting");
+    }
+    if (this.isRecording) {
+      return i18n("npn_critique_reply.modal.voice_note.recording", {
+        elapsed: formatVoiceNoteTime(0),
+        max: formatVoiceNoteTime(this.maxSeconds),
+      });
+    }
+    if (this.isUploading) {
+      return i18n("npn_critique_reply.modal.voice_note.uploading");
+    }
+    return "";
   }
 
   get playbackUrl() {
@@ -153,6 +183,47 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     } catch {
       // Preview only — the note is still attached and will post fine.
     }
+  }
+
+  @action
+  registerElement(element) {
+    this._element = element;
+  }
+
+  // Whether focus is here for the keyboard. The browser marks it then, as it
+  // doesn't after a click.
+  @action
+  onFocusIn(event) {
+    this._usesKeyboard = event.target.matches(":focus-visible");
+  }
+
+  // Focus moves to the next button while Enter is still down, and holding the
+  // key must not press that one too. DButton answers the key itself, so stop it
+  // before it gets there.
+  @action
+  onKeyDown(event) {
+    this._usesKeyboard = true;
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  // Every step has its own buttons. When the one that the keyboard is on goes,
+  // focus would fall out of the workspace, and Tab doesn't lead back in. So the
+  // recorder itself holds it until there is something to press again. Focus
+  // that is elsewhere by now, such as in the editor, stays there.
+  _keepFocus() {
+    const element = this._element;
+    if (!this._usesKeyboard || !element?.contains(document.activeElement)) {
+      return;
+    }
+    element.focus({ preventScroll: true });
+    schedule("afterRender", () => {
+      if (document.activeElement === element) {
+        element.querySelector("audio, button")?.focus();
+      }
+    });
   }
 
   @action
@@ -265,6 +336,7 @@ export default class NpnCritiqueVoiceRecorder extends Component {
       return;
     }
     this.errorMessage = null;
+    this._keepFocus();
     this.args.onChange?.(null);
   }
 
@@ -273,6 +345,7 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     if (this.args.disabled) {
       return;
     }
+    this._keepFocus();
     this.args.onChange?.(null);
     await this.startRecording();
   }
@@ -388,53 +461,52 @@ export default class NpnCritiqueVoiceRecorder extends Component {
   }
 
   <template>
-    <section class="npn-critique-voice-recorder" ...attributes>
-      <div class="npn-critique-voice-recorder__header">
-        <h4 class="npn-critique-voice-recorder__heading">
-          {{i18n "npn_critique_reply.modal.voice_note.heading"}}
-          <span class="npn-critique-voice-recorder__optional">
-            {{i18n "npn_critique_reply.modal.voice_note.optional"}}
-          </span>
-        </h4>
-      </div>
+    <section
+      class={{dConcatClass
+        "npn-critique-voice-recorder"
+        (if this.isOpen "npn-critique-voice-recorder--open")
+      }}
+      aria-label={{i18n "npn_critique_reply.modal.voice_note.heading"}}
+      tabindex="-1"
+      {{didInsert this.registerElement}}
+      {{on "focusin" this.onFocusIn}}
+      {{on "keydown" this.onKeyDown capture=true}}
+      ...attributes
+    >
+      <span class="sr-only" role="status">{{this.announcement}}</span>
 
       {{#if this.showRecordButton}}
-        <div class="npn-critique-voice-recorder__row">
-          <DButton
-            class="btn-default btn-small npn-critique-voice-recorder__record"
-            @icon="microphone"
-            @label="npn_critique_reply.modal.voice_note.record"
-            @action={{this.startRecording}}
-            @disabled={{@disabled}}
-          />
-          <span class="npn-critique-voice-recorder__helper">
-            {{i18n "npn_critique_reply.modal.voice_note.helper"}}
-          </span>
-        </div>
+        <DButton
+          class="btn-default btn-small npn-critique-voice-recorder__record"
+          @icon="microphone"
+          @label="npn_critique_reply.modal.voice_note.record"
+          @title="npn_critique_reply.modal.voice_note.helper"
+          @action={{this.startRecording}}
+          @disabled={{@disabled}}
+        />
       {{/if}}
 
       {{#if this.isRequesting}}
-        <p class="npn-critique-voice-recorder__status" role="status">
+        <p class="npn-critique-voice-recorder__status">
           {{i18n "npn_critique_reply.modal.voice_note.requesting"}}
+          {{i18n "npn_critique_reply.modal.voice_note.helper"}}
         </p>
       {{/if}}
 
       {{#if this.isRecording}}
-        <div class="npn-critique-voice-recorder__row">
-          <span class="npn-critique-voice-recorder__live" role="status">
-            <span
-              class="npn-critique-voice-recorder__dot"
-              aria-hidden="true"
-            ></span>
-            {{this.recordingLabel}}
-          </span>
-          <DButton
-            class="btn-danger btn-small npn-critique-voice-recorder__stop"
-            @icon="stop"
-            @label="npn_critique_reply.modal.voice_note.stop"
-            @action={{this.stopRecording}}
-          />
-        </div>
+        <span class="npn-critique-voice-recorder__live">
+          <span
+            class="npn-critique-voice-recorder__dot"
+            aria-hidden="true"
+          ></span>
+          {{this.recordingLabel}}
+        </span>
+        <DButton
+          class="btn-danger btn-small npn-critique-voice-recorder__stop"
+          @icon="stop"
+          @label="npn_critique_reply.modal.voice_note.stop"
+          @action={{this.stopRecording}}
+        />
         {{#if @capturesPointer}}
           <p class="npn-critique-voice-recorder__status">
             {{i18n "npn_critique_reply.modal.voice_note.pointer_hint"}}
@@ -443,36 +515,34 @@ export default class NpnCritiqueVoiceRecorder extends Component {
       {{/if}}
 
       {{#if this.isUploading}}
-        <p class="npn-critique-voice-recorder__status" role="status">
+        <p class="npn-critique-voice-recorder__status">
           {{i18n "npn_critique_reply.modal.voice_note.uploading"}}
         </p>
       {{/if}}
 
       {{#if this.hasNote}}
-        <div class="npn-critique-voice-recorder__row">
-          {{#if this.playbackUrl}}
-            <audio
-              class="npn-critique-voice-recorder__player"
-              controls
-              preload="metadata"
-              src={{this.playbackUrl}}
-            ></audio>
-          {{/if}}
-          <DButton
-            class="btn-flat btn-small npn-critique-voice-recorder__rerecord"
-            @icon="microphone"
-            @label="npn_critique_reply.modal.voice_note.rerecord"
-            @action={{this.rerecord}}
-            @disabled={{@disabled}}
-          />
-          <DButton
-            class="btn-flat btn-small npn-critique-voice-recorder__remove"
-            @icon="trash-can"
-            @label="npn_critique_reply.modal.voice_note.remove"
-            @action={{this.removeNote}}
-            @disabled={{@disabled}}
-          />
-        </div>
+        {{#if this.playbackUrl}}
+          <audio
+            class="npn-critique-voice-recorder__player"
+            controls
+            preload="metadata"
+            src={{this.playbackUrl}}
+          ></audio>
+        {{/if}}
+        <DButton
+          class="btn-flat btn-small npn-critique-voice-recorder__rerecord"
+          @icon="microphone"
+          @label="npn_critique_reply.modal.voice_note.rerecord"
+          @action={{this.rerecord}}
+          @disabled={{@disabled}}
+        />
+        <DButton
+          class="btn-flat btn-small npn-critique-voice-recorder__remove"
+          @icon="trash-can"
+          @label="npn_critique_reply.modal.voice_note.remove"
+          @action={{this.removeNote}}
+          @disabled={{@disabled}}
+        />
       {{/if}}
 
       {{#if this.errorMessage}}

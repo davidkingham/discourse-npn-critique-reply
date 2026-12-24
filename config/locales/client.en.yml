@@ -421,7 +421,6 @@ en:
         # the critique and posted as a standard audio player.
         voice_note:
           heading: "Voice note"
-          optional: "optional"
           helper: "Talk through the image instead of typing. Only your microphone is recorded."
           record: "Record a voice note"
           stop: "Stop"

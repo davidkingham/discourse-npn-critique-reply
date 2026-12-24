@@ -190,6 +190,143 @@ describe "NPN critique reply | the critique workspace opens" do
     end
   end
 
+  context "when voice notes are on" do
+    let(:start) { ".npn-critique-reply-invitation-panel__start" }
+    let(:recorder) { ".npn-critique-voice-recorder" }
+    let(:editor) { ".npn-critique-reply-modal .d-editor-input" }
+    let(:show_more) { ".npn-critique-reply-modal__pinned-request-toggle" }
+    # Three lines beside the photograph in a laptop's window.
+    let(:request) { <<~TEXT }
+      Does the light on the ridge hold your eye, or does the water pull it away? I tried a tighter
+      crop and lost the feeling of the river running away from me. Is the blue too strong?
+    TEXT
+
+    before do
+      SiteSetting.npn_critique_reply_docked_experiment = true
+      SiteSetting.npn_critique_reply_voice_note_experiment = true
+      SiteSetting.authorized_extensions = "jpg|png|webm|ogg|m4a|mp4"
+      topic.upsert_custom_fields(
+        "npn_original_primary_image_upload_id" => upload.id,
+        "npn_critique_style" => "standard",
+      )
+    end
+
+    # What the photographer asked for comes from another plugin.
+    def open_with(request)
+      visit topic.url
+      expect(page).to have_css(start)
+      page.execute_script(<<~JS, request)
+        Discourse.lookup("controller:topic").model.set("npn_feedback_requested", arguments[0]);
+        navigator.mediaDevices.getUserMedia = async () => {
+          const context = new AudioContext();
+          const tone = context.createOscillator();
+          const microphone = context.createMediaStreamDestination();
+          tone.connect(microphone);
+          tone.start();
+          return microphone.stream;
+        };
+      JS
+      find(start).click
+      expect(page).to have_css(".npn-critique-reply-modal__pinned-request-body", text: "ridge")
+      expect(page).to have_css("#{recorder}__record")
+    end
+
+    # How much of the editor is above the bottom of its column.
+    def editor_in_view
+      find(".npn-critique-reply-modal__editor-wrap").evaluate_script(<<~JS)
+        (() => {
+          let column = this.parentElement;
+          while (!/auto|scroll/.test(getComputedStyle(column).overflowY)) {
+            column = column.parentElement;
+          }
+          return column.getBoundingClientRect().bottom - this.getBoundingClientRect().top;
+        })()
+      JS
+    end
+
+    # From just after Record until the recording is there.
+    def record_with_keyboard
+      expect(page).to have_css("#{recorder}__stop:focus")
+      expect(page).to have_css("#{recorder}__live", text: "0:01")
+      find("#{recorder}__stop").send_keys(:enter)
+      expect(page).to have_css("#{recorder}__player:focus")
+    end
+
+    # A 1366x768 screen has a window about this high.
+    it "shows where to write in a laptop's window" do
+      resize_window(width: 1366, height: 650) do
+        open_with(request)
+        try_until_success { expect(editor_in_view).to be > 50 }
+      end
+    end
+
+    it "shows as much of the request as the window has room for" do
+      resize_window(width: 1366, height: 900) do
+        open_with(request)
+        expect(page).to have_no_css(show_more)
+
+        resize_window(height: 650) do
+          find(show_more).click
+          expect(page).to have_css(
+            show_more,
+            text: I18n.t("js.npn_critique_reply.modal.pinned_feedback_show_less"),
+          )
+        end
+        find(show_more).click
+        expect(page).to have_no_css(show_more)
+      end
+    end
+
+    it "keeps a recording while the workspace changes around it" do
+      resize_window(width: 1366, height: 650) do
+        open_with(request)
+        find("#{recorder}__record").double_click
+        expect(page).to have_css("#{recorder}__stop")
+        expect(page).to have_no_css(".npn-critique-reply-modal__link-form")
+
+        resize_window(height: 433) { expect(page).to have_css("#{recorder}__stop") }
+        resize_window(width: 390) { expect(page).to have_css("#{recorder}__stop") }
+        find("#{recorder}__stop").double_click
+        expect(page).to have_css("#{recorder}__player")
+        expect(page).to have_css("#{recorder}__remove")
+      end
+    end
+
+    it "keeps the keyboard on the recording" do
+      open_with(request)
+      find("#{recorder}__record").send_keys(:enter)
+      record_with_keyboard
+      find("#{recorder}__rerecord").send_keys(:enter)
+      record_with_keyboard
+      find("#{recorder}__remove").send_keys(:enter)
+      expect(page).to have_css("#{recorder}__record:focus")
+
+      page.execute_script(<<~JS)
+        navigator.mediaDevices.getUserMedia = async () => {
+          throw new DOMException("", "NotAllowedError");
+        };
+      JS
+      find("#{recorder}__record").send_keys(:enter)
+      expect(page).to have_css("#{recorder}__error")
+      expect(page).to have_css("#{recorder}__record:focus")
+    end
+
+    it "leaves the keyboard in the editor when a recording reaches its limit" do
+      open_with(request)
+      # Admins can set 15 seconds or more.
+      page.execute_script(<<~JS)
+        const settings = Discourse.lookup("service:site-settings");
+        settings.npn_critique_reply_voice_note_max_seconds = 3;
+      JS
+      find("#{recorder}__record").send_keys(:enter)
+      expect(page).to have_css("#{recorder}__stop:focus")
+
+      find(editor).click
+      expect(page).to have_css("#{recorder}__player")
+      expect(page).to have_css("#{editor}:focus")
+    end
+  end
+
   context "when the photograph is hidden" do
     let(:start) { ".topic-footer-main-buttons .npn-critique-reply-start" }
     let(:editor) { ".npn-critique-reply-modal .d-editor-input" }

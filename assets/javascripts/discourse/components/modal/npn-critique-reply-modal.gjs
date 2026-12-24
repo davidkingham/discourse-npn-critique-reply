@@ -1896,9 +1896,13 @@ export default class NpnCritiqueReplyModal extends Component {
     // current viewport. Without this, dragging the panel tall and then
     // shrinking the window leaves the stored px height taller than the
     // viewport, pushing the top-edge grippie off-screen with no way to
-    // drag it back down. Re-clamp on every window resize.
+    // drag it back down. Re-clamp on every window resize. The pinned ask has
+    // fewer lines in a low window, so it may now need its toggle.
     if (this.dockedExperimentEnabled) {
-      this.#dockedWindowResize = () => this._reclampDockedHeight();
+      this.#dockedWindowResize = () => {
+        this._reclampDockedHeight();
+        this._measurePinnedOverflow();
+      };
       window.addEventListener("resize", this.#dockedWindowResize);
     }
 
@@ -4920,15 +4924,14 @@ export default class NpnCritiqueReplyModal extends Component {
 
   _measurePinnedOverflow() {
     const el = this._pinnedFeedbackEl;
-    if (!el || this._destroyed) {
+    // Expanded, the clamped element is gone and the toggle stays, to collapse
+    // the pin again.
+    if (!el?.isConnected || this._destroyed) {
       return;
     }
     // Measured while clamped (CSS line-clamp): scrollHeight past the clamped
-    // clientHeight means there's more than fits. Sticky once true so the
-    // toggle stays available to collapse again after expanding.
-    if (el.scrollHeight > el.clientHeight + 1) {
-      this._pinnedFeedbackOverflows = true;
-    }
+    // clientHeight means there's more than fits.
+    this._pinnedFeedbackOverflows = el.scrollHeight > el.clientHeight + 1;
   }
 
   @action
@@ -13698,21 +13701,6 @@ export default class NpnCritiqueReplyModal extends Component {
                   heading instead of a tab that does nothing. The editor's
                   accessible name is carried by a visually-hidden <label>
                   below (see writingPanelHeading). }}
-              {{#if this.voiceNoteAvailable}}
-                <NpnCritiqueVoiceRecorder
-                  class="npn-critique-reply-modal__voice-note"
-                  inert={{this.workPending}}
-                  @voiceNote={{this.voiceNote}}
-                  @onChange={{this.setVoiceNote}}
-                  @onRecordingStart={{this.startVoicePointerCapture}}
-                  @onRecordingStop={{this.stopVoicePointerCapture}}
-                  @onBusyChange={{this.setVoiceBusy}}
-                  @capturesPointer={{this.hasImage}}
-                  @topicId={{this.topic.id}}
-                  @disabled={{this.isPosting}}
-                />
-              {{/if}}
-
               <div class="npn-critique-reply-modal__editor-header">
                 {{#if this.imageNotesTabAvailable}}
                   <div
@@ -13777,6 +13765,25 @@ export default class NpnCritiqueReplyModal extends Component {
                   <h3
                     class="npn-critique-reply-modal__writing-heading"
                   >{{this.overallTabLabel}}</h3>
+                {{/if}}
+
+                {{! A button in this row, and a row of its own once there is
+                    more to show, so that voice notes leave the editor in
+                    view. It is one component throughout: a take ends when its
+                    component goes away. }}
+                {{#if this.voiceNoteAvailable}}
+                  <NpnCritiqueVoiceRecorder
+                    class="npn-critique-reply-modal__voice-note"
+                    inert={{this.workPending}}
+                    @voiceNote={{this.voiceNote}}
+                    @onChange={{this.setVoiceNote}}
+                    @onRecordingStart={{this.startVoicePointerCapture}}
+                    @onRecordingStop={{this.stopVoicePointerCapture}}
+                    @onBusyChange={{this.setVoiceBusy}}
+                    @capturesPointer={{this.hasImage}}
+                    @topicId={{this.topic.id}}
+                    @disabled={{this.isPosting}}
+                  />
                 {{/if}}
 
                 {{#unless this.linkFormOpen}}
