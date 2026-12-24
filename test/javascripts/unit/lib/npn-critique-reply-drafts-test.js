@@ -265,6 +265,37 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
     assert.true(await goesOutAgain(undefined, "b.1"), "one it couldn't load");
   });
 
+  test("nor when the page is put away or closed, until the critic writes on", async function (assert) {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
+    this.autosaver.destroy();
+    this.autosaver = this.makeAutosaver({ againMs: 10, version: "a.1" });
+    this.stored = { version: "b.1" };
+    this.answer = () => response(502, {});
+    await this.autosaver.flush();
+    await pause();
+    this.answer = () => response({ draft: {} });
+    this.autosaver.saveAsPageGoes();
+    await this.autosaver.flush();
+    await pause();
+    assert.deepEqual(this.texts(), ["Reeds."]);
+
+    this.write("Reeds and ice.");
+    this.autosaver.saveAsPageGoes();
+    await this.status(DRAFT_STATUS.SAVED);
+    assert.deepEqual(this.texts(), ["Reeds.", "Reeds and ice."]);
+  });
+
+  test("a page that comes back looks first when its last save failed", async function (assert) {
+    this.autosaver.destroy();
+    this.autosaver = this.makeAutosaver({ version: "a.1" });
+    this.stored = { version: "b.1" };
+    this.answer = () => response(502, {});
+    this.autosaver.saveAsPageGoes();
+    await this.status(DRAFT_STATUS.ERROR);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.strictEqual(this.saves.length, 1);
+  });
+
   test("a discarded draft doesn't go out again", async function (assert) {
     this.autosaver.destroy();
     this.autosaver = this.makeAutosaver({ againMs: 30 });

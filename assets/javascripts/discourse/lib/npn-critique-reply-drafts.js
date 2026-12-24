@@ -235,7 +235,8 @@ function sendDelete(topicId, posted) {
 // After ERROR it tries again by itself: when the browser says that it is back
 // online, and now and then until it works. Only success is reported, so that the
 // critic doesn't see "Saving…" over and over. Nobody may be looking at this page
-// by then, so it never replaces a draft that was saved somewhere else since.
+// by then, so it never replaces a draft that was saved somewhere else since. Nor
+// do the same words when this page is put away or closed: only new ones do.
 //
 // `version` is that of the draft the workspace opened with, or null when there
 // was none. Without it, the draft couldn't be loaded and the critic started
@@ -271,6 +272,10 @@ export class DraftAutosaver {
     this._againTimer = null;
     // The versions of the draft that this workspace may replace.
     this._versions = new Set([version]);
+    // The work in the last save, and the work that isn't saved because there is
+    // a draft from somewhere else.
+    this._sentWork = null;
+    this._heldBack = null;
     this._firstAgainMs = this._againMs = againMs;
     window.addEventListener("online", this._again);
   }
@@ -283,6 +288,7 @@ export class DraftAutosaver {
   // The next save goes out even if nothing has changed.
   forget() {
     this._stored = null;
+    this._heldBack = null;
   }
 
   // Trigger a debounced save. Safe to call on every keystroke /
@@ -349,8 +355,13 @@ export class DraftAutosaver {
       if (this._versions.delete(undefined)) {
         this._versions.add(draft?.version);
       }
-      if (!isOver() && (!draft || this._versions.has(draft.version))) {
+      if (isOver()) {
+        return;
+      }
+      if (!draft || this._versions.has(draft.version)) {
         this._flush({ again: true });
+      } else {
+        this._heldBack = this._sentWork;
       }
     } catch (error) {
       if (!isOver() && !error?.signedOut) {
@@ -359,10 +370,10 @@ export class DraftAutosaver {
     }
   };
 
-  _tryAgainLater() {
+  _tryAgainLater(ms = this._againMs) {
     this._failed = true;
     clearTimeout(this._againTimer);
-    this._againTimer = setTimeout(this._again, this._againMs);
+    this._againTimer = setTimeout(this._again, ms);
     this._againMs = Math.min(this._againMs * 2, SAVE_AGAIN_MAX_MS);
   }
 
@@ -392,11 +403,12 @@ export class DraftAutosaver {
     if (json === this._stored?.json) {
       return null;
     }
-    if (
-      this._stored?.version &&
-      JSON.stringify(withoutView(payload)) === this._stored.work
-    ) {
+    const work = JSON.stringify(withoutView(payload));
+    if (this._stored?.version && work === this._stored.work) {
       return this._flushView(payload, json);
+    }
+    if (work === this._heldBack) {
+      return null;
     }
     // A browser announces the leaving in up to three ways.
     const leavingWith = leaving ? json : null;
@@ -408,6 +420,7 @@ export class DraftAutosaver {
     const cancels = this._cancels;
     const isCurrent = () => !this._destroyed && cancels === this._cancels;
     this.forget();
+    this._sentWork = work;
     if (!again) {
       this.onStatus(DRAFT_STATUS.SAVING);
     }
@@ -462,8 +475,8 @@ export class DraftAutosaver {
           this.onStatus(DRAFT_STATUS.ERROR, error);
         }
         if (leaving) {
-          // The page is still here, or came back. Save the ordinary way.
-          this.schedule();
+          // The page is still here, or came back, maybe much later.
+          this._tryAgainLater(this.debounceMs);
         } else if (turn === this._started && !error?.signedOut) {
           this._tryAgainLater();
         }
