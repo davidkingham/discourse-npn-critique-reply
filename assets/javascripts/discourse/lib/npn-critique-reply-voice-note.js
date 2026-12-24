@@ -82,12 +82,22 @@ export function voiceNoteMarkdown(voiceNote, label) {
 }
 
 const VOICE_NOTE_EMBED_PATTERN = /!\[[^\]\n]*\|audio\]\(([^)\s]+)\)/;
+// A quote with no other quote inside.
+const INNER_QUOTE_PATTERN =
+  /\[quote[^\]]*\](?:(?!\[quote)[\s\S])*?\[\/quote\]/gi;
 
 // Find a previously posted voice note in a reply's raw markdown so that
 // reopening the critique for editing carries it over. Returns the same
 // shape the recorder emits (minus fields the raw can't tell us), or null.
+// A recording in a quote is somebody else's.
 export function parseVoiceNoteFromRaw(raw) {
-  const match = String(raw ?? "").match(VOICE_NOTE_EMBED_PATTERN);
+  let own = String(raw ?? "");
+  let before;
+  do {
+    before = own;
+    own = own.replace(INNER_QUOTE_PATTERN, "");
+  } while (own !== before);
+  const match = own.match(VOICE_NOTE_EMBED_PATTERN);
   if (!match) {
     return null;
   }

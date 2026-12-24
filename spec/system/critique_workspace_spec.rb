@@ -302,12 +302,19 @@ describe "NPN critique reply | the critique workspace opens" do
       page.execute_script(<<~JS)
         const devices = navigator.mediaDevices;
         const listen = devices.getUserMedia;
-        devices.getUserMedia = async () => {
-          devices.getUserMedia = listen;
-          throw new DOMException("", "NotAllowedError");
-        };
+        devices.getUserMedia = () =>
+          new Promise((_, reject) => {
+            window.refuseMicrophone = () => {
+              devices.getUserMedia = listen;
+              reject(new DOMException("", "NotAllowedError"));
+            };
+          });
       JS
       find("#{recorder}__rerecord").click
+      expect(page).to have_css("#{recorder}__status")
+      # Post would post it until the new take begins.
+      expect(page).to have_css("#{recorder}__player[src$='#{earlier}']")
+      page.execute_script("window.refuseMicrophone()")
       expect(page).to have_css("#{recorder}__error")
       expect(page).to have_css("#{recorder}__player[src$='#{earlier}']")
 
@@ -335,6 +342,10 @@ describe "NPN critique reply | the critique workspace opens" do
           Processing example based on the original image:
 
           ![processing example](#{example.short_url})
+
+          [quote]
+          ![Voice critique|audio](upload://somebodys.m4a)
+          [/quote]
         MD
       critique.custom_fields["npn_processing_example"] = {
         "example_upload" => {

@@ -114,8 +114,10 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     return this.phase === PHASE_UPLOADING;
   }
 
+  // Also while the browser asks for the microphone, since Post would post this
+  // note until a new take has begun.
   get hasNote() {
-    return this.isIdle && !!this.args.voiceNote;
+    return (this.isIdle || this.isRequesting) && !!this.args.voiceNote;
   }
 
   get showRecordButton() {
@@ -478,13 +480,6 @@ export default class NpnCritiqueVoiceRecorder extends Component {
         />
       {{/if}}
 
-      {{#if this.isRequesting}}
-        <p class="npn-critique-voice-recorder__status">
-          {{i18n "npn_critique_reply.modal.voice_note.requesting"}}
-          {{i18n "npn_critique_reply.modal.voice_note.helper"}}
-        </p>
-      {{/if}}
-
       {{#if this.isRecording}}
         <span class="npn-critique-voice-recorder__live">
           <span
@@ -535,6 +530,13 @@ export default class NpnCritiqueVoiceRecorder extends Component {
           @action={{this.removeNote}}
           @disabled={{@disabled}}
         />
+      {{/if}}
+
+      {{#if this.isRequesting}}
+        <p class="npn-critique-voice-recorder__status">
+          {{i18n "npn_critique_reply.modal.voice_note.requesting"}}
+          {{i18n "npn_critique_reply.modal.voice_note.helper"}}
+        </p>
       {{/if}}
 
       {{#if this.errorMessage}}
