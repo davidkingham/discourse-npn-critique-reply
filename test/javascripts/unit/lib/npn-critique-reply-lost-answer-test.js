@@ -3,6 +3,7 @@ import { setupTest } from "ember-qunit";
 import { module, test } from "qunit";
 import sinon from "sinon";
 import { watchComposerRequests } from "discourse/plugins/discourse-npn-critique-reply/discourse/lib/npn-critique-reply-lost-answer";
+import { i18n } from "discourse-i18n";
 
 // The parts of Discourse that this leans on. Without one of them, a request goes
 // on as Discourse sends it.
@@ -51,6 +52,32 @@ module("Unit | Lib | npn critique | lost answer", function (hooks) {
     ]) {
       assert.false(this.touches(type, url), `${type} ${url}`);
     }
+  });
+
+  test("a box that is closed says so with the next one", function (assert) {
+    const answered = (whileWaiting) => {
+      this.composer.set("model", { composeState: "saving" });
+      const error = sinon.spy();
+      const options = { type: "POST", url: "/posts", error };
+      this.prefilter(options, options, {});
+      whileWaiting();
+      options.error({ readyState: 0, status: 0 });
+      return error.firstCall.args[0].responseJSON.message;
+    };
+    const words = (key) => i18n(`npn_critique_reply.lost_answer.${key}`);
+    assert.strictEqual(
+      answered(() => {}),
+      words("not_sent")
+    );
+    assert.strictEqual(
+      answered(() => this.composer.set("model", null)),
+      words("closed")
+    );
+    assert.strictEqual(
+      answered(() => this.composer.set("model", { composeState: "open" })),
+      words("closed"),
+      "another one is open"
+    );
   });
 
   test("nothing when Discourse has changed", function (assert) {

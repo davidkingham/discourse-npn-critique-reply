@@ -39,6 +39,20 @@ module("Unit | Lib | npn critique | silence", function (hooks) {
     assert.true(this.stop.calledOnce);
   });
 
+  test("a file that is on its way has longer", function (assert) {
+    const waits = (type, loaded, seconds) => {
+      this.stop.resetHistory();
+      this.xhr.upload.dispatchEvent(new ProgressEvent(type, { loaded }));
+      this.clock.tick(SILENCE_MS + (seconds - 1) * 1000);
+      assert.false(this.stop.called);
+      this.clock.tick(1000);
+      assert.true(this.stop.calledOnce);
+    };
+    waits("progress", 400 * 1000, 30);
+    waits("load", 400 * 1000, 100);
+    waits("load", 10 * 1000 * 1000, 250);
+  });
+
   test("a page that slept waits again first", function (assert) {
     this.clock.setSystemTime(SILENCE_MS * 5);
     this.clock.tick(SILENCE_MS);

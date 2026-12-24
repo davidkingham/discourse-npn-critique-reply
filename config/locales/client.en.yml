@@ -64,6 +64,7 @@ en:
         reply: "The forum didn't answer, so your reply may be posted already. Your words are still here. Please look at the topic before you post again."
         topic: "The forum didn't answer, so this may be posted already. Your words are still here. Please look for it on the forum before you post again."
         edit: "The forum didn't answer, so your changes may not be saved. They're still here. Please save them again."
+        closed: "The forum didn't answer about something you posted or changed earlier, so it may not be saved. Please look for it on the forum."
         already_posted: "Your reply was posted the first time, so it wasn't sent again. You can close this box."
         already_posted_changed: "Your reply was posted the first time, but with the words you had then. To change it, edit that post. To send these words as another reply, post again."
 

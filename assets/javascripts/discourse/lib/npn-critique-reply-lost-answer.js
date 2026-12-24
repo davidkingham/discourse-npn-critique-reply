@@ -18,9 +18,9 @@ import { SILENCE_MS, whenSilent } from "./npn-critique-reply-silence";
 // 2. `beforeReply` and `beforeEdit`: the forum may have done what was asked, and
 //    only the answer got lost. So the next press looks before it sends again.
 
-// How much a member's clock may be ahead of the forum's. Someone can post the
-// same words twice, like "Thank you!", so an older post isn't the lost one.
-const CLOCK_SLACK_MS = 60 * 60 * 1000;
+// The forum's clock shows whole seconds. Someone can post the same words twice,
+// like "Thank you!", so a post from before the press isn't the lost one.
+const CLOCK_SLACK_MS = 5000;
 
 // A post number past the end, for the last posts of a topic.
 const LAST_POSTS = 999999;
@@ -85,14 +85,14 @@ function composerRequest({ type, url }) {
   return null;
 }
 
-function noAnswer(kind, sent) {
+function noAnswer(kind, sent, press) {
   if (kind === "edit" || kind === "topic") {
     return message("edit");
   }
   if (kind === "token" || !sent) {
     return message("not_sent");
   }
-  return message(reply?.topicId ? "reply" : "topic");
+  return message(press?.topicId ? "reply" : "topic");
 }
 
 // For the tests, which share a page.
@@ -125,6 +125,10 @@ export function watchComposerRequests(prefilter = window.jQuery?.ajaxPrefilter) 
       return;
     }
 
+    // By the time it fails, the member may have closed this box and be sending
+    // something else. Discourse then shows the message with the next box.
+    const { model } = service("composer");
+    const press = kind === "reply" ? reply : edit;
     let sent = false;
     const { xhr: open, error: onError } = options;
     if (typeof open === "function") {
@@ -139,14 +143,18 @@ export function watchComposerRequests(prefilter = window.jQuery?.ajaxPrefilter) 
 
     options.error = (xhr, ...rest) => {
       if (isUnanswered(xhr)) {
-        if (kind === "reply" && reply?.topicId) {
-          lostReplies.push({ ...reply, sent });
-        } else if (kind === "edit" && edit) {
-          lostEdits.set(edit.id, edit.raw);
+        const closed = service("composer")?.model !== model;
+        if (kind === "reply" && press?.topicId) {
+          // After a closed box, only the same words are the same reply.
+          lostReplies.push({ ...press, sent, told: closed });
+        } else if (kind === "edit" && press) {
+          lostEdits.set(press.id, press.raw);
         }
         // ajax() says nothing about the state 0.
         xhr.readyState = 4;
-        xhr.responseJSON = { message: noAnswer(kind, sent) };
+        xhr.responseJSON = {
+          message: closed ? message("closed") : noAnswer(kind, sent, press),
+        };
       }
       return onError?.(xhr, ...rest);
     };
@@ -155,9 +163,14 @@ export function watchComposerRequests(prefilter = window.jQuery?.ajaxPrefilter) 
 
 async function ask(url, data, unanswered) {
   try {
-    return await ajax(url, { data, ignoreUnsent: false, timeout: SILENCE_MS });
+    return await ajax(url, {
+      data,
+      ignoreUnsent: false,
+      returnXHR: true,
+      timeout: SILENCE_MS,
+    });
   } catch (error) {
-    if (error?.jqXHR?.status) {
+    if (error?.jqXHR?.status && !isUnanswered(error.jqXHR)) {
       // The forum answers, but not this. Discourse decides, as ever.
       return null;
     }
@@ -167,19 +180,22 @@ async function ask(url, data, unanswered) {
 
 async function isPosted({ topicId, raw, at, sent }) {
   const username = service("current-user")?.username;
-  const view = await ask(
+  const answer = await ask(
     `/t/${topicId}/${LAST_POSTS}.json`,
     { username_filters: username, include_raw: true },
     sent ? "reply" : "not_sent"
   );
+  const view = answer?.result;
   const posts = view?.post_stream?.posts ?? [];
+  // When the press was, by the clock of the forum. A member's may be wrong.
+  const now = Date.parse(answer?.xhr?.getResponseHeader("Date")) || Date.now();
+  const pressed = now - (Date.now() - at) - CLOCK_SLACK_MS;
   return [
     ...posts.filter((post) => post.username === username),
     // Those that wait for a moderator. The forum gives a member only their own.
     ...(view?.pending_posts ?? []),
   ].some(
-    (post) =>
-      plain(post.raw) === raw && new Date(post.created_at) > at - CLOCK_SLACK_MS
+    (post) => plain(post.raw) === raw && new Date(post.created_at) > pressed
   );
 }
 
@@ -215,7 +231,7 @@ export async function beforeReply(props) {
 export async function beforeEdit(props) {
   const lost = lostEdits.get(this.id);
   if (lost !== undefined) {
-    const post = await ask(`/posts/${this.id}.json`, {}, "edit");
+    const post = (await ask(`/posts/${this.id}.json`, {}, "edit"))?.result;
     lostEdits.delete(this.id);
     if (post && plain(post.raw) === lost && props?.original_text) {
       props.original_text = post.raw;

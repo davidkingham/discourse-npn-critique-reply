@@ -10548,7 +10548,7 @@ export default class NpnCritiqueReplyModal extends Component {
         // Another tab or device may have changed it since the page loaded.
         this._broadcastDraftChanged(!!work);
       }
-      this._startWriting(work?.version);
+      this._startWriting(work?.version ?? null);
     } catch (e) {
       giveUp();
       this._recordError(
@@ -10599,7 +10599,7 @@ export default class NpnCritiqueReplyModal extends Component {
     });
   }
 
-  // `version` is that of the draft that was loaded.
+  // `version` is that of the draft that was loaded, or null when there is none.
   _startWriting(version) {
     // A press on a button took the focus, or the editor was locked for long
     // enough that a press on it went nowhere.
@@ -10617,6 +10617,7 @@ export default class NpnCritiqueReplyModal extends Component {
           this._onDraftSaveStatus(status, payload, saved),
         buildPayload: () => (this._givenUp ? null : this._buildDraftPayload()),
         stamp: (payload) => this._postKeys.save(this._workSnapshot(payload)),
+        version,
       });
       if (!this._changedSinceSave) {
         this._autosaver.loaded(this._buildDraftPayload(), version);

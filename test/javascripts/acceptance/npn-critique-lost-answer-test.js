@@ -28,12 +28,14 @@ acceptance("NPN critique reply | an answer that is lost", function (needs) {
   let sent;
   let mine;
   let raw;
+  let look;
 
   needs.hooks.beforeEach(() => {
     answer = loseConnection;
     sent = [];
     mine = [];
     raw = null;
+    look = null;
     forgetLostAnswers();
   });
 
@@ -51,6 +53,9 @@ acceptance("NPN critique reply | an answer that is lost", function (needs) {
     );
     server.get("/t/280/999999.json", ({ queryParams }) => {
       sent.push(`looked for ${queryParams.username_filters}`);
+      if (look) {
+        return look();
+      }
       const topic = cloneJSON(topicFixtures["/t/280/1.json"]);
       topic.post_stream.posts = mine;
       return helper.response(topic);
@@ -117,6 +122,30 @@ acceptance("NPN critique reply | an answer that is lost", function (needs) {
     await click(OK);
     await click(SAVE);
     assert.deepEqual(sent, [WORDS, "looked for eviltrout", WORDS]);
+  });
+
+  test("the same words from a few minutes ago aren't this reply", async function (assert) {
+    const minutesAgo = (minutes) =>
+      new Date(Date.now() - minutes * 60000).toISOString();
+    mine = [post(WORDS, minutesAgo(6))];
+    await reply();
+    await click(OK);
+    await click(SAVE);
+    assert.deepEqual(sent, [WORDS, "looked for eviltrout", WORDS]);
+  });
+
+  test("nothing is sent while the forum can't say", async function (assert) {
+    await reply();
+    await click(OK);
+    look = () => [502, { "Content-Type": "text/html" }, "<html></html>"];
+    await click(SAVE);
+    assert.dom(MESSAGE).includesText("The forum didn't answer");
+    await click(OK);
+    look = null;
+    mine = [post(WORDS)];
+    await click(SAVE);
+    assert.dom(MESSAGE).hasText(words("already_posted"));
+    assert.deepEqual(sent, [WORDS, ...Array(2).fill("looked for eviltrout")]);
   });
 
   test("the forum's own refusal shows as ever", async function (assert) {

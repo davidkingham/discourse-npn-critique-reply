@@ -80,6 +80,7 @@ export async function loadDraft(topicId) {
   const response = await ajax(draftEndpoint(topicId), {
     type: "GET",
     ignoreUnsent: false,
+    xhr: openImpatiently,
   });
   return answerOf(response)?.draft ?? null;
 }
@@ -233,7 +234,12 @@ function sendDelete(topicId, posted) {
 //
 // After ERROR it tries again by itself: when the browser says that it is back
 // online, and now and then until it works. Only success is reported, so that the
-// critic doesn't see "Saving…" over and over.
+// critic doesn't see "Saving…" over and over. Nobody may be looking at this page
+// by then, so it never replaces a draft that was saved somewhere else since.
+//
+// `version` is that of the draft the workspace opened with, or null when there
+// was none. Without it, the draft couldn't be loaded and the critic started
+// afresh, so the one that is there may go.
 export class DraftAutosaver {
   constructor({
     topicId,
@@ -242,6 +248,7 @@ export class DraftAutosaver {
     stamp,
     debounceMs = DRAFT_AUTOSAVE_DEBOUNCE_MS,
     againMs = SAVE_AGAIN_MS,
+    version,
   }) {
     this.topicId = topicId;
     this.onStatus = onStatus || (() => {});
@@ -262,6 +269,8 @@ export class DraftAutosaver {
     // The last save failed, and nothing has tried since.
     this._failed = false;
     this._againTimer = null;
+    // The versions of the draft that this workspace may replace.
+    this._versions = new Set([version]);
     this._firstAgainMs = this._againMs = againMs;
     window.addEventListener("online", this._again);
   }
@@ -326,9 +335,27 @@ export class DraftAutosaver {
     window.removeEventListener("online", this._again);
   }
 
-  _again = () => {
-    if (this._failed) {
-      this._flush({ again: true });
+  _again = async () => {
+    if (!this._failed) {
+      return;
+    }
+    this._stopTrying();
+    const { _cancels: cancels, _started: started } = this;
+    // The critic has gone on here, and that save tells how it went.
+    const isOver = () =>
+      this._destroyed || cancels !== this._cancels || started !== this._started;
+    try {
+      const draft = await loadDraft(this.topicId);
+      if (this._versions.delete(undefined)) {
+        this._versions.add(draft?.version);
+      }
+      if (!isOver() && (!draft || this._versions.has(draft.version))) {
+        this._flush({ again: true });
+      }
+    } catch (error) {
+      if (!isOver() && !error?.signedOut) {
+        this._tryAgainLater();
+      }
     }
   };
 
@@ -384,10 +411,14 @@ export class DraftAutosaver {
     if (!again) {
       this.onStatus(DRAFT_STATUS.SAVING);
     }
+    const stamp = this.stamp?.(payload);
+    if (stamp) {
+      this._versions.add(stamp.version);
+    }
     try {
       const result = await saveDraft(
         this.topicId,
-        { ...payload, ...this.stamp?.(payload) },
+        { ...payload, ...stamp },
         { leaving }
       );
       if (isCurrent()) {

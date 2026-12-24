@@ -125,6 +125,10 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
         ...options,
       });
     this.autosaver = this.makeAutosaver();
+    this.stored = null;
+    pretender.get("/npn-critique-reply/topics/1/draft.json", () =>
+      response({ draft: this.stored })
+    );
     this.write = (text) => (this.draft.overall_critique_text = text);
     this.texts = () => this.saves.map((draft) => draft.overall_critique_text);
     this.status = (status) =>
@@ -236,6 +240,29 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
     const saves = this.saves.length;
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.strictEqual(this.saves.length, saves);
+  });
+
+  test("it doesn't replace a draft that was saved elsewhere", async function (assert) {
+    const goesOutAgain = async (version, stored) => {
+      this.autosaver.destroy();
+      this.autosaver = this.makeAutosaver({
+        againMs: 10,
+        version,
+        stamp: () => ({ version: "mine.1" }),
+      });
+      this.answer = () => response(502, {});
+      this.stored = stored && { version: stored };
+      const before = this.saves.length;
+      await this.autosaver.flush();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return this.saves.length > before + 1;
+    };
+    assert.true(await goesOutAgain("a.1", "a.1"), "the one it opened with");
+    assert.true(await goesOutAgain("a.1", "mine.1"), "its own");
+    assert.true(await goesOutAgain("a.1", null), "none");
+    assert.false(await goesOutAgain("a.1", "b.1"), "another one");
+    assert.false(await goesOutAgain(null, "b.1"), "one where there was none");
+    assert.true(await goesOutAgain(undefined, "b.1"), "one it couldn't load");
   });
 
   test("a discarded draft doesn't go out again", async function (assert) {
