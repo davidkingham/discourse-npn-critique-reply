@@ -747,6 +747,8 @@ export default class NpnCritiqueReplyModal extends Component {
   //                                flight (disables the controls).
   //   processingExampleError     — { stage, message } when the last
   //                                upload failed; cleared on retry.
+  //   keptExample                — the chosen file that got no answer, until
+  //                                the critic tries again or removes it.
   @tracked processingExample = null;
   // Voice note (experimental, `npn_critique_reply_voice_note_experiment`):
   // the uploaded recording (plus its pointer timeline), or null. Saved
@@ -755,10 +757,13 @@ export default class NpnCritiqueReplyModal extends Component {
   @tracked voiceNote = null;
   // Live pointer capture for the take in progress (null between takes).
   @tracked _voicePointerCapture = null;
-  @tracked processingExampleUploading = false;
   @tracked processingExampleError = null;
-  // The upload on its way, which Post waits for.
+  @tracked keptExample = null;
+  // The file on its way, and its upload, which Post waits for.
+  @tracked _uploadingExample = null;
   _exampleUpload = null;
+  // What Post said when the example didn't make it.
+  _heldBackMessage = null;
 
   // -- Mobile disclosure state -----------------------------------------
   //
@@ -4475,7 +4480,7 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this._leaving) {
       return false;
     }
-    if (this._voiceBusy) {
+    if (this._voiceBusy || this.keptExample) {
       return true;
     }
     if (this.draftsEnabled && !this.hasMeaningfulDraftContent) {
@@ -5898,7 +5903,9 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.processingExampleUploading || this.isPosting) {
       return;
     }
-    this.processingExampleError = null;
+    if (!this.keptExample) {
+      this.processingExampleError = null;
+    }
     const input = document.getElementById(
       "npn-critique-reply-processing-example-input"
     );
@@ -5915,27 +5922,71 @@ export default class NpnCritiqueReplyModal extends Component {
     if (!file) {
       return;
     }
-    this._exampleUpload = this._uploadProcessingExampleFile(file);
-    await this._exampleUpload;
+    await this._uploadExample({
+      file,
+      versionKey: this.selectedVersionKey,
+      versionLabel: this.selectedVersion?.label,
+    });
+  }
+
+  @action
+  retryProcessingExample() {
+    if (!this.keptExample || this.isPosting) {
+      return;
+    }
+    return this._uploadExample(this.keptExample);
+  }
+
+  // An example from before stays.
+  @action
+  removeKeptExample() {
+    if (this.isPosting) {
+      return;
+    }
+    this.keptExample = null;
+    this.processingExampleError = null;
+    this._takeBackHeldBack();
+  }
+
+  // It is about an example that is now sent again, or gone.
+  _takeBackHeldBack() {
+    if (this.errorMessage === this._heldBackMessage) {
+      this.errorMessage = null;
+    }
+  }
+
+  get processingExampleUploading() {
+    return !!this._uploadingExample;
   }
 
   // Resolves to whether the file made it.
-  async _uploadProcessingExampleFile(file) {
-    this.processingExampleUploading = true;
+  _uploadExample(example) {
+    this._exampleUpload = this._uploadProcessingExampleFile(example);
+    return this._exampleUpload;
+  }
+
+  async _uploadProcessingExampleFile(example) {
+    const { file, versionKey, versionLabel } = example;
+    // Discarding the draft drops it.
+    const isDropped = () =>
+      this._destroyed || this._uploadingExample !== example;
+    this._uploadingExample = example;
+    this.keptExample = null;
     this.processingExampleError = null;
+    this._takeBackHeldBack();
     try {
       const filename = processingExampleFilename(
         this.topic?.id,
-        this.selectedVersionKey,
+        versionKey,
         file.name
       );
       const upload = await uploadProcessingExampleFile(file, filename);
-      if (this._destroyed) {
+      if (isDropped()) {
         return false;
       }
       this.processingExample = {
-        sourceImageVersionKey: this.selectedVersionKey ?? null,
-        sourceImageVersionLabel: this.selectedVersion?.label ?? null,
+        sourceImageVersionKey: versionKey ?? null,
+        sourceImageVersionLabel: versionLabel ?? null,
         uploadId: upload?.upload_id ?? null,
         url: upload?.url ?? null,
         shortUrl: upload?.short_url ?? null,
@@ -5961,8 +6012,12 @@ export default class NpnCritiqueReplyModal extends Component {
       this._scheduleDraftSaveAfterProcessingExampleChange();
       return true;
     } catch (e) {
-      if (this._destroyed) {
+      if (isDropped()) {
         return false;
+      }
+      // The forum would refuse the same file again.
+      if (!wasRefused(e?.cause)) {
+        this.keptExample = example;
       }
       const stage = e?.stage ?? "upload";
       this.processingExampleError = {
@@ -5972,28 +6027,33 @@ export default class NpnCritiqueReplyModal extends Component {
       this._recordError("processing_example_upload", e, { stage }, "warn");
       return false;
     } finally {
-      if (!this._destroyed) {
-        this.processingExampleUploading = false;
+      if (!isDropped()) {
+        this._uploadingExample = null;
       }
     }
   }
 
-  // Posting while the example uploads waits for it. Resolves false when it
-  // didn't make it, and the critic decides what to post.
+  // Posting while the example uploads waits for it, and tries again with one
+  // that got no answer. Resolves false when it didn't make it, and the critic
+  // decides what to post.
   async _finishExample() {
-    if (!this.processingExampleUploading) {
+    if (!this.processingExampleUploading && !this.keptExample) {
       return true;
     }
     this.errorMessage = null;
     this.statusMessage = i18n(
       "npn_critique_reply.modal.processing_example.uploading"
     );
-    const uploaded = await this._exampleUpload;
+    const uploaded = await (this.keptExample
+      ? this._uploadExample(this.keptExample)
+      : this._exampleUpload);
     if (!this._destroyed) {
       this.statusMessage = null;
       if (!uploaded) {
-        this.errorMessage = i18n(
-          "npn_critique_reply.modal.processing_example.held_back"
+        this.errorMessage = this._heldBackMessage = i18n(
+          this.keptExample
+            ? "npn_critique_reply.modal.processing_example.held_back_kept"
+            : "npn_critique_reply.modal.processing_example.held_back"
         );
       }
     }
@@ -6007,6 +6067,7 @@ export default class NpnCritiqueReplyModal extends Component {
     }
     this.processingExample = null;
     this.processingExampleError = null;
+    this.keptExample = null;
     // Switch the large area back to the reference image — there's
     // nothing else to show, and visual tools become relevant again.
     this.largeImageView = LARGE_IMAGE_VIEW_REFERENCE;
@@ -9794,6 +9855,7 @@ export default class NpnCritiqueReplyModal extends Component {
     return (
       this._voiceBusy ||
       this.processingExampleUploading ||
+      !!this.keptExample ||
       [
         this.pendingPinNoteText,
         this.pendingCropPopoverText,
@@ -11630,6 +11692,8 @@ export default class NpnCritiqueReplyModal extends Component {
     // not "everything except the uploaded example".
     this.processingExample = null;
     this.processingExampleError = null;
+    this.keptExample = null;
+    this._uploadingExample = null;
     // …and so is the voice note, also one that isn't uploaded yet.
     this.voiceNote = null;
     if (this._voiceBusy) {
@@ -13476,6 +13540,27 @@ export default class NpnCritiqueReplyModal extends Component {
                     >
                       {{this.processingExampleError.message}}
                     </p>
+                  {{/if}}
+
+                  {{#if this.keptExample}}
+                    <div
+                      class="npn-critique-reply-modal__processing-example-actions"
+                    >
+                      <DButton
+                        class="btn-default btn-small npn-critique-reply-modal__processing-example-retry"
+                        @action={{this.retryProcessingExample}}
+                        @icon="arrow-rotate-right"
+                        @label="npn_critique_reply.modal.processing_example.retry"
+                        @disabled={{this.isPosting}}
+                      />
+                      <DButton
+                        class="btn-flat btn-small npn-critique-reply-modal__processing-example-remove-kept"
+                        @action={{this.removeKeptExample}}
+                        @icon="trash-can"
+                        @label="npn_critique_reply.modal.processing_example.remove_kept"
+                        @disabled={{this.isPosting}}
+                      />
+                    </div>
                   {{/if}}
 
                   <input

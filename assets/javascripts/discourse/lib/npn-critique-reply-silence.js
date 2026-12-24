@@ -37,3 +37,13 @@ export function whenSilent(xhr, stop) {
   xhr.addEventListener("loadend", () => clearTimeout(timer));
   wait();
 }
+
+/**
+ * For the `xhr` option of ajax(): a request that fails, as when the connection
+ * drops, once it has gone silent. It needs `ignoreUnsent: false`.
+ */
+export function openImpatiently() {
+  const xhr = window.jQuery.ajaxSettings.xhr();
+  whenSilent(xhr, () => xhr.abort());
+  return xhr;
+}

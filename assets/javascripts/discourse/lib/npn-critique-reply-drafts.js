@@ -22,6 +22,7 @@ import getURL from "discourse/lib/get-url";
 import Session from "discourse/models/session";
 import { answerOf } from "./npn-critique-reply-api";
 import { recordPluginError } from "./npn-critique-reply-error-bus";
+import { openImpatiently } from "./npn-critique-reply-silence";
 
 export const DRAFT_AUTOSAVE_DEBOUNCE_MS = 1500;
 
@@ -126,6 +127,7 @@ async function sendSave(topicId, payload, leaving) {
     processData: false,
     dataType: "json",
     ignoreUnsent: false,
+    xhr: openImpatiently,
   });
   return answerOf(response)?.draft ?? null;
 }

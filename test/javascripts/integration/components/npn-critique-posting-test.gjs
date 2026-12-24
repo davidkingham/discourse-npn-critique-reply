@@ -31,6 +31,9 @@ const WITHOUT_VISUAL_NOTES = `${WORKSPACE}__fallback-action`;
 const PHOTOGRAPHS = `${WORKSPACE}__image-picker button`;
 const RECORDER = ".npn-critique-voice-recorder";
 const EXAMPLE = "#npn-critique-reply-processing-example-input";
+const EXAMPLE_ERROR = `${WORKSPACE}__processing-example-error`;
+const EXAMPLE_RETRY = `${WORKSPACE}__processing-example-retry`;
+const EXAMPLE_REMOVE = `${WORKSPACE}__processing-example-remove-kept`;
 const QUESTION = ".dialog-body";
 const YES = ".dialog-footer .btn-danger";
 const NO = ".dialog-footer .btn-default";
@@ -296,13 +299,73 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     await waitUntil(() => arrive);
     find(POST).click();
     await waitFor(STATUS);
-    arrive(serverError());
+    arrive(response(422, { errors: ["Too large."] }));
     await this.untilDone(ERROR);
 
     assert.dom(ERROR).includesText("hasn't been posted");
     assert.dom(STATUS).doesNotExist();
     assert.deepEqual(this.saved, []);
     assert.dom(TEXT).isEnabled().hasValue("The reeds glow.");
+    assert.dom(EXAMPLE_RETRY).doesNotExist("it would be refused again");
+
+    await click(POST);
+    assert.strictEqual(this.saved.length, 1, "the critic has been told");
+  });
+
+  test("an example that got no answer stays until it is sent or removed", async function (assert) {
+    const works = () =>
+      response({ url: "/uploads/mine.jpg", short_url: "upload://mine" });
+    pretender.post("/uploads.json", serverError);
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    await this.chooseExample();
+    assert.dom(EXAMPLE_ERROR).exists();
+    find(POST).click();
+    await this.untilDone(ERROR);
+    assert.dom(ERROR).includesText("try again, or remove the example");
+    assert.deepEqual(this.saved, [], "nothing goes out without it");
+
+    await click(EXAMPLE_REMOVE);
+    assert.dom(EXAMPLE_RETRY).doesNotExist();
+    assert.dom(EXAMPLE_ERROR).doesNotExist();
+    assert.dom(ERROR).doesNotExist();
+
+    await this.chooseExample();
+    pretender.post("/uploads.json", works);
+    await click(EXAMPLE_RETRY);
+    assert.dom(EXAMPLE_RETRY).doesNotExist();
+    assert.dom(EXAMPLE_ERROR).doesNotExist();
+
+    // Post tries again as well.
+    pretender.post("/uploads.json", serverError);
+    await this.chooseExample();
+    pretender.post("/uploads.json", () =>
+      response({ url: "/uploads/newer.jpg", short_url: "upload://newer" })
+    );
+    find(POST).click();
+    await this.untilDone(ERROR);
+    assert.true(this.saved[0].raw.includes("upload://newer"));
+  });
+
+  test("a discarded draft takes the example on its way along", async function (assert) {
+    let arrive;
+    pretender.post(
+      "/uploads.json",
+      () => new Promise((resolve) => (arrive = resolve))
+    );
+    this.draft = { overall_critique_text: "The reeds glow." };
+    await this.open();
+    this.chooseExample();
+    await waitUntil(() => arrive);
+    find(`${WORKSPACE}__discard-draft`).click();
+    (await waitFor(YES_DISCARD)).click();
+    await waitUntil(() => find(TEXT).value === "");
+    arrive(response({ url: "/uploads/mine.jpg", short_url: "upload://mine" }));
+    await settled();
+
+    await fillIn(TEXT, "Another critique.");
+    await click(POST);
+    assert.false(this.saved[0].raw.includes("upload://mine"));
   });
 
   test("a failure from Preview shows its message", async function (assert) {

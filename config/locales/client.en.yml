@@ -493,6 +493,11 @@ en:
           # Post Critique waits for the upload, and doesn't go out without it.
           uploading: "Uploading your processing example…"
           held_back: "Your critique hasn't been posted, because the processing example couldn't be uploaded. Please upload it again, or post without it."
+          # The same, when the upload got no answer. The file stays, with "Try
+          # again" and "Remove".
+          held_back_kept: "Your critique hasn't been posted, because the processing example couldn't be uploaded. Please try again, or remove the example to post without it."
+          retry: "Try again"
+          remove_kept: "Remove"
 
         # Large-image view toggle. Appears once a processing example
         # has been uploaded so the critic can choose which image to
