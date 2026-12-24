@@ -346,6 +346,8 @@ describe "NPN critique reply | the critique workspace opens" do
           [quote]
           ![Voice critique|audio](upload://somebodys.m4a)
           [/quote]
+
+          > ![Voice critique|audio](upload://somebodys.m4a)
         MD
       critique.custom_fields["npn_processing_example"] = {
         "example_upload" => {
