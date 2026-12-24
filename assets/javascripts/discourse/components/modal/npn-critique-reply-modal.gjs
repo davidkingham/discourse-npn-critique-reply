@@ -3108,18 +3108,19 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   // Posting in the middle of a take ends the take and waits for its upload.
-  // Resolves false when there is no recording to post after all; the
-  // recorder then says why.
+  // Resolves false when that take didn't make it; the recorder then says why.
+  // An earlier recording is still there, and the critic decides what to post.
   async _finishVoiceNote() {
     if (!this._voiceBusy) {
       return true;
     }
+    const earlier = this.voiceNote;
     await new Promise((resolve) => {
       this._takeEnded = resolve;
       this._finishTake();
     });
     this._takeEnded = null;
-    return this.hasVoiceNote;
+    return this.voiceNote !== earlier;
   }
 
   @action
@@ -3237,7 +3238,9 @@ export default class NpnCritiqueReplyModal extends Component {
     // `_recordError` reads enough state to trip the same assertion).
     await Promise.resolve();
     const stored = voiceNoteFromPayload(post.npn_voice_note);
-    if (stored) {
+    // A recording that was taken out of the post stays out. Beside visual notes
+    // it comes back with a notice (see PostedText), and `raw` may be missing.
+    if (stored && (post.npn_visual_notes || post.raw.includes(stored.shortUrl))) {
       this._restoreSavedWork(() => {
         this.voiceNote = stored;
       });
@@ -5395,6 +5398,14 @@ export default class NpnCritiqueReplyModal extends Component {
           return;
         }
         const intersecting = entries[0]?.isIntersecting ?? true;
+        // The cue goes away at the end of the pane. Take its place, so that
+        // Tab goes on from here.
+        if (
+          intersecting &&
+          document.activeElement === element.nextElementSibling
+        ) {
+          element.focus({ preventScroll: true });
+        }
         if (key === "left") {
           this._leftPaneHasMore = !intersecting;
         } else {
@@ -13471,7 +13482,7 @@ export default class NpnCritiqueReplyModal extends Component {
                   bottom and the scroll cue hides. }}
               <span
                 class="npn-critique-reply-modal__pane-sentinel"
-                aria-hidden="true"
+                tabindex="-1"
                 {{didInsert (fn this.setupPaneSentinel "left")}}
               ></span>
               {{#if this._leftPaneHasMore}}
@@ -14198,7 +14209,7 @@ export default class NpnCritiqueReplyModal extends Component {
                 below. }}
             <span
               class="npn-critique-reply-modal__pane-sentinel"
-              aria-hidden="true"
+              tabindex="-1"
               {{didInsert (fn this.setupPaneSentinel "right")}}
             ></span>
             {{#if this._rightPaneHasMore}}

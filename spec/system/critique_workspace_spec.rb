@@ -292,6 +292,86 @@ describe "NPN critique reply | the critique workspace opens" do
       end
     end
 
+    it "keeps the earlier recording until there is a new one" do
+      open_with(request)
+      find("#{recorder}__record").click
+      expect(page).to have_css("#{recorder}__live", text: "0:01")
+      find("#{recorder}__stop").click
+      earlier = File.basename(find("#{recorder}__player")[:src])
+
+      page.execute_script(<<~JS)
+        const devices = navigator.mediaDevices;
+        const listen = devices.getUserMedia;
+        devices.getUserMedia = async () => {
+          devices.getUserMedia = listen;
+          throw new DOMException("", "NotAllowedError");
+        };
+      JS
+      find("#{recorder}__rerecord").click
+      expect(page).to have_css("#{recorder}__error")
+      expect(page).to have_css("#{recorder}__player[src$='#{earlier}']")
+
+      # The new take can't be uploaded. The critic decides what to post then.
+      find("#{recorder}__rerecord").click
+      expect(page).to have_css("#{recorder}__live", text: "0:01")
+      SiteSetting.authorized_extensions = "jpg|png"
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_css("#{recorder}__error")
+      expect(page).to have_css("#{recorder}__player[src$='#{earlier}']")
+      expect(topic.posts.where(user: critic)).to be_empty
+
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+      note = topic.posts.find_by(user: critic).custom_fields["npn_voice_note"]
+      expect(File.basename(note["upload"]["url"])).to eq(earlier)
+    end
+
+    it "leaves out a recording that was deleted beside a processing example" do
+      SiteSetting.npn_critique_reply_processing_examples_enabled = true
+      example = Fabricate(:image_upload, user: critic)
+      critique = Fabricate(:post, topic:, user: critic, raw: <<~MD)
+          The ridge holds my eye.
+
+          Processing example based on the original image:
+
+          ![processing example](#{example.short_url})
+        MD
+      critique.custom_fields["npn_processing_example"] = {
+        "example_upload" => {
+          "short_url" => example.short_url,
+          "url" => example.url,
+        },
+      }
+      critique.custom_fields["npn_voice_note"] = {
+        "upload" => {
+          "short_url" => "upload://deleted.m4a",
+        },
+      }
+      critique.save_custom_fields
+
+      visit topic.url
+      find("#post_2 .show-more-actions").click
+      find("#post_2 .post-action-menu__npn-edit-critique").click
+      expect(find(editor).value).to start_with("The ridge holds my eye.")
+      expect(page).to have_css("#{recorder}__record")
+      expect(page).to have_no_css("#{recorder}__player")
+    end
+
+    it "keeps the keyboard when there is no more below" do
+      more_below = ".npn-critique-reply-modal__write-col .npn-critique-reply-modal__pane-scroll-cue"
+      resize_window(width: 1366, height: 650) do
+        open_with(request)
+        find(more_below).execute_script(<<~JS)
+          this.focus();
+          this.parentElement.scrollTop = this.parentElement.scrollHeight;
+        JS
+        expect(page).to have_no_css(more_below)
+
+        page.send_keys(:tab)
+        expect(page).to have_css(".npn-critique-reply-modal__preview-button:focus")
+      end
+    end
+
     it "keeps the keyboard on the recording" do
       open_with(request)
       find("#{recorder}__record").send_keys(:enter)

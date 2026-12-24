@@ -226,6 +226,8 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     });
   }
 
+  // Also for "Record again". The earlier note stays with the parent until the
+  // new take is uploaded, so a take that fails doesn't cost it.
   @action
   async startRecording() {
     if (!this.isIdle || this.args.disabled) {
@@ -338,16 +340,6 @@ export default class NpnCritiqueVoiceRecorder extends Component {
     this.errorMessage = null;
     this._keepFocus();
     this.args.onChange?.(null);
-  }
-
-  @action
-  async rerecord() {
-    if (this.args.disabled) {
-      return;
-    }
-    this._keepFocus();
-    this.args.onChange?.(null);
-    await this.startRecording();
   }
 
   _tick() {
@@ -533,7 +525,7 @@ export default class NpnCritiqueVoiceRecorder extends Component {
           class="btn-flat btn-small npn-critique-voice-recorder__rerecord"
           @icon="microphone"
           @label="npn_critique_reply.modal.voice_note.rerecord"
-          @action={{this.rerecord}}
+          @action={{this.startRecording}}
           @disabled={{@disabled}}
         />
         <DButton
