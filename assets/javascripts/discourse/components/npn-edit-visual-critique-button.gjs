@@ -73,10 +73,13 @@ export default class NpnEditVisualCritiqueButton extends Component {
   }
 
   <template>
+    {{! While Discourse's own editor saves, the post shows the new words already,
+      but the workspace would still open with the old ones. }}
     <DButton
       class="post-action-menu__npn-edit-critique"
       ...attributes
       @action={{this.openEditCritiqueModal}}
+      @isLoading={{@post.isSaving}}
       @icon="far-pen-to-square"
       @label="npn_critique_reply.modal.edit_critique_button"
       @title="npn_critique_reply.modal.edit_critique_button_title"

@@ -77,15 +77,31 @@ describe "NPN critique reply | the critique workspace opens" do
     }
     critique.save_custom_fields
     editor = ".npn-critique-reply-modal .d-editor-input"
+    edit = "#post_2 .post-action-menu__npn-edit-critique"
+    cdp = PageObjects::CDP.new
 
     visit topic.url
     find("#post_2 .post-controls .post-action-menu__edit").click
     find("#reply-control .d-editor-input").fill_in(with: "The ridge holds my eye.")
-    find("#reply-control .save-or-cancel .create").click
-    expect(page).to have_css("#post_2 .cooked", text: "The ridge holds my eye.")
-
+    expect(page).to have_css("#reply-control .d-editor-preview", text: "The ridge holds my eye.")
     find("#post_2 .show-more-actions").click
-    find("#post_2 .post-action-menu__npn-edit-critique").click
+
+    # The post takes the new words from the preview before the forum has them. A
+    # click of the driver would wait for the held save.
+    cdp.with_paused_request(%r{/posts/#{critique.id}$}) do |save|
+      page.driver.with_browser_page do |browser_page|
+        browser_page.evaluate(
+          "document.querySelector('#reply-control .save-or-cancel .create').click()",
+        )
+      end
+      save.wait
+      expect(page).to have_css("#post_2 .cooked", text: "The ridge holds my eye.")
+      expect(page).to have_css("#{edit}[disabled]")
+      expect(critique.reload.raw).to eq("The light holds my eye, not the ridge.")
+    end
+
+    expect(page).to have_css("#{edit}:not([disabled])")
+    find(edit).click
     expect(page).to have_field(with: "The ridge holds my eye.")
     expect(page).to have_no_css(".npn-critique-reply-modal__draft-notice")
     find(editor).fill_in(with: "The ridge holds my eye. So does the sky.")
