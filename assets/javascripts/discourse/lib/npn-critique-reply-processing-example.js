@@ -1,5 +1,5 @@
-import { ajax } from "discourse/lib/ajax";
 import { i18n } from "discourse-i18n";
+import { uploadFile } from "./npn-critique-reply-upload";
 
 // Client-side helpers for the Processing Example workflow.
 // =================================================================
@@ -22,9 +22,7 @@ import { i18n } from "discourse-i18n";
 //     visual-notes block and BEFORE the textarea body.
 
 /**
- * Upload a user-picked file as a processing example. Wraps Discourse's
- * standard /uploads.json endpoint with the same `upload_type=composer`
- * + `synchronous=true` combo we use for the visual-notes blob upload.
+ * Upload a user-picked file as a processing example.
  *
  * Errors are tagged with `stage: "upload"` so the modal can reuse its
  * existing stage-based error UI for processing-example failures.
@@ -34,19 +32,8 @@ import { i18n } from "discourse-i18n";
  * @returns {Promise<{upload_id, url, short_url, original_filename}>}
  */
 export async function uploadProcessingExampleFile(file, filename) {
-  const formData = new FormData();
-  formData.append("file", file, filename);
-  formData.append("upload_type", "composer");
-  formData.append("synchronous", "true");
-
   try {
-    return await ajax("/uploads.json", {
-      type: "POST",
-      data: formData,
-      processData: false,
-      contentType: false,
-      ignoreUnsent: false,
-    });
+    return await uploadFile(file, filename);
   } catch (cause) {
     throw wrapProcessingExampleError("upload", cause);
   }

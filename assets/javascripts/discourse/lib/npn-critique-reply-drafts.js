@@ -20,9 +20,15 @@
 import { ajax } from "discourse/lib/ajax";
 import getURL from "discourse/lib/get-url";
 import Session from "discourse/models/session";
+import { answerOf } from "./npn-critique-reply-api";
 import { recordPluginError } from "./npn-critique-reply-error-bus";
 
 export const DRAFT_AUTOSAVE_DEBOUNCE_MS = 1500;
+
+// A save that failed goes out again after a while, and each time the wait
+// doubles.
+const SAVE_AGAIN_MS = 5000;
+const SAVE_AGAIN_MAX_MS = 60000;
 
 // Browsers refuse to finish a larger request once the page has gone (64 KB for
 // all of a page's requests together).
@@ -74,7 +80,7 @@ export async function loadDraft(topicId) {
     type: "GET",
     ignoreUnsent: false,
   });
-  return response?.draft ?? null;
+  return answerOf(response)?.draft ?? null;
 }
 
 // One-shot save. Returns the server-normalized draft body so the
@@ -121,7 +127,7 @@ async function sendSave(topicId, payload, leaving) {
     dataType: "json",
     ignoreUnsent: false,
   });
-  return response?.draft ?? null;
+  return answerOf(response)?.draft ?? null;
 }
 
 // Keeps what is on screen with the draft of this version, and leaves any other
@@ -222,6 +228,10 @@ function sendDelete(topicId, posted) {
 // SAVED carries the payload that was saved, since the critic may have gone
 // on writing in the meantime, and the answer, whose `posted` is the post when
 // these words are in one already.
+//
+// After ERROR it tries again by itself: when the browser says that it is back
+// online, and now and then until it works. Only success is reported, so that the
+// critic doesn't see "Saving…" over and over.
 export class DraftAutosaver {
   constructor({
     topicId,
@@ -229,6 +239,7 @@ export class DraftAutosaver {
     buildPayload,
     stamp,
     debounceMs = DRAFT_AUTOSAVE_DEBOUNCE_MS,
+    againMs = SAVE_AGAIN_MS,
   }) {
     this.topicId = topicId;
     this.onStatus = onStatus || (() => {});
@@ -246,6 +257,11 @@ export class DraftAutosaver {
     this._stored = null;
     // What the save for a page on its way out holds, until it is answered.
     this._leavingWith = null;
+    // The last save failed, and nothing has tried since.
+    this._failed = false;
+    this._againTimer = null;
+    this._firstAgainMs = this._againMs = againMs;
+    window.addEventListener("online", this._again);
   }
 
   // `payload` is what the workspace holds right after its draft was loaded.
@@ -295,6 +311,7 @@ export class DraftAutosaver {
   cancel() {
     this._cancels++;
     this.forget();
+    this._stopTrying();
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
@@ -304,6 +321,25 @@ export class DraftAutosaver {
   destroy() {
     this.cancel();
     this._destroyed = true;
+    window.removeEventListener("online", this._again);
+  }
+
+  _again = () => {
+    if (this._failed) {
+      this._flush({ again: true });
+    }
+  };
+
+  _tryAgainLater() {
+    this._failed = true;
+    clearTimeout(this._againTimer);
+    this._againTimer = setTimeout(this._again, this._againMs);
+    this._againMs = Math.min(this._againMs * 2, SAVE_AGAIN_MAX_MS);
+  }
+
+  _stopTrying() {
+    this._failed = false;
+    clearTimeout(this._againTimer);
   }
 
   _remember(payload, version) {
@@ -314,10 +350,11 @@ export class DraftAutosaver {
     };
   }
 
-  async _flush({ leaving = false } = {}) {
+  async _flush({ leaving = false, again = false } = {}) {
     if (this._destroyed) {
       return null;
     }
+    this._stopTrying();
     const payload = this.buildPayload?.();
     if (!payload) {
       return null;
@@ -342,7 +379,9 @@ export class DraftAutosaver {
     const cancels = this._cancels;
     const isCurrent = () => !this._destroyed && cancels === this._cancels;
     this.forget();
-    this.onStatus(DRAFT_STATUS.SAVING);
+    if (!again) {
+      this.onStatus(DRAFT_STATUS.SAVING);
+    }
     try {
       const result = await saveDraft(
         this.topicId,
@@ -360,6 +399,7 @@ export class DraftAutosaver {
         ) {
           this._remember(payload, result?.version);
         }
+        this._againMs = this._firstAgainMs;
         this.onStatus(DRAFT_STATUS.SAVED, null, payload, result);
         if (turn < this._arrived) {
           // It may have replaced a newer one, so save what is there now.
@@ -385,10 +425,14 @@ export class DraftAutosaver {
       );
       // Nothing is lost when a newer save arrived.
       if (isCurrent() && turn > this._arrived) {
-        this.onStatus(DRAFT_STATUS.ERROR, error);
+        if (!again) {
+          this.onStatus(DRAFT_STATUS.ERROR, error);
+        }
         if (leaving) {
           // The page is still here, or came back. Save the ordinary way.
           this.schedule();
+        } else if (turn === this._started && !error?.signedOut) {
+          this._tryAgainLater();
         }
       }
       return null;

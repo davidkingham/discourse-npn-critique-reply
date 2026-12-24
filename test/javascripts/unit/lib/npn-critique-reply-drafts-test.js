@@ -2,6 +2,7 @@ import { waitUntil } from "@ember/test-helpers";
 import { setupTest } from "ember-qunit";
 import { module, test } from "qunit";
 import sinon from "sinon";
+import { setLogoffCallback } from "discourse/lib/ajax";
 import Session from "discourse/models/session";
 import pretender, { response } from "discourse/tests/helpers/create-pretender";
 import {
@@ -115,12 +116,15 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
         ? new Promise((resolve) => this.held.push(() => resolve(answer)))
         : answer;
     });
-    this.autosaver = new DraftAutosaver({
-      topicId: 1,
-      debounceMs: 10,
-      buildPayload: () => ({ ...this.draft }),
-      onStatus: (status) => this.statuses.push(status),
-    });
+    this.makeAutosaver = (options) =>
+      new DraftAutosaver({
+        topicId: 1,
+        debounceMs: 10,
+        buildPayload: () => ({ ...this.draft }),
+        onStatus: (status) => this.statuses.push(status),
+        ...options,
+      });
+    this.autosaver = this.makeAutosaver();
     this.write = (text) => (this.draft.overall_critique_text = text);
     this.texts = () => this.saves.map((draft) => draft.overall_critique_text);
     this.status = (status) =>
@@ -130,6 +134,7 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
   });
 
   hooks.afterEach(function () {
+    setLogoffCallback(null);
     this.autosaver.destroy();
   });
 
@@ -194,6 +199,67 @@ module("Unit | Lib | npn critique | saving", function (hooks) {
     this.autosaver.saveAsPageGoes();
     await this.status(DRAFT_STATUS.SAVED);
     assert.deepEqual(tokens, ["a-token", "new-token"]);
+  });
+
+  test("a save that failed goes out again when the browser is back online", async function (assert) {
+    this.answer = () => response(502, {});
+    await this.autosaver.flush();
+    window.dispatchEvent(new Event("online"));
+    await waitUntil(() => this.saves.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    this.answer = () => response({ draft: {} });
+    this.write("Reeds and ice.");
+    window.dispatchEvent(new Event("online"));
+    await this.status(DRAFT_STATUS.SAVED);
+    assert.strictEqual(this.texts().at(-1), "Reeds and ice.");
+    assert.deepEqual(
+      this.statuses,
+      [DRAFT_STATUS.SAVING, DRAFT_STATUS.ERROR, DRAFT_STATUS.SAVED],
+      "the critic doesn't see every attempt"
+    );
+
+    window.dispatchEvent(new Event("online"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.strictEqual(this.saves.length, 3, "saved is saved");
+  });
+
+  test("it also goes out again by itself", async function (assert) {
+    this.autosaver.destroy();
+    this.autosaver = this.makeAutosaver({ againMs: 10 });
+    this.answer = () => response(502, {});
+    this.autosaver.flush();
+    await waitUntil(() => this.saves.length === 3);
+
+    this.answer = () => response({ draft: {} });
+    await this.status(DRAFT_STATUS.SAVED);
+    const saves = this.saves.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(this.saves.length, saves);
+  });
+
+  test("a discarded draft doesn't go out again", async function (assert) {
+    this.autosaver.destroy();
+    this.autosaver = this.makeAutosaver({ againMs: 30 });
+    this.answer = () => response(502, {});
+    await this.autosaver.flush();
+    this.autosaver.cancel();
+    window.dispatchEvent(new Event("online"));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.strictEqual(this.saves.length, 1);
+  });
+
+  test("nothing is saved for a member who is signed out", async function (assert) {
+    const loggedOff = sinon.spy();
+    setLogoffCallback(loggedOff);
+    this.autosaver.destroy();
+    this.autosaver = this.makeAutosaver({ againMs: 10 });
+    this.answer = () => [403, { "Discourse-Logged-Out": "1" }, "[]"];
+    await this.autosaver.flush();
+    assert.true(loggedOff.called, "Discourse tells them");
+    assert.strictEqual(this.statuses.at(-1), DRAFT_STATUS.ERROR);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.strictEqual(this.saves.length, 1, "trying again is no use");
   });
 
   test("an older save that lands on top of it is replaced", async function (assert) {
