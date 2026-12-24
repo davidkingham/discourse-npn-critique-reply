@@ -757,6 +757,8 @@ export default class NpnCritiqueReplyModal extends Component {
   @tracked _voicePointerCapture = null;
   @tracked processingExampleUploading = false;
   @tracked processingExampleError = null;
+  // The upload on its way, which Post waits for.
+  _exampleUpload = null;
 
   // -- Mobile disclosure state -----------------------------------------
   //
@@ -5927,13 +5929,12 @@ export default class NpnCritiqueReplyModal extends Component {
     if (!file) {
       return;
     }
-    await this._uploadProcessingExampleFile(file);
+    this._exampleUpload = this._uploadProcessingExampleFile(file);
+    await this._exampleUpload;
   }
 
+  // Resolves to whether the file made it.
   async _uploadProcessingExampleFile(file) {
-    if (!file) {
-      return;
-    }
     this.processingExampleUploading = true;
     this.processingExampleError = null;
     try {
@@ -5944,7 +5945,7 @@ export default class NpnCritiqueReplyModal extends Component {
       );
       const upload = await uploadProcessingExampleFile(file, filename);
       if (this._destroyed) {
-        return;
+        return false;
       }
       this.processingExample = {
         sourceImageVersionKey: this.selectedVersionKey ?? null,
@@ -5972,9 +5973,10 @@ export default class NpnCritiqueReplyModal extends Component {
       // the uploaded state.
       this._closeProcessingExampleMenu();
       this._scheduleDraftSaveAfterProcessingExampleChange();
+      return true;
     } catch (e) {
       if (this._destroyed) {
-        return;
+        return false;
       }
       const stage = e?.stage ?? "upload";
       this.processingExampleError = {
@@ -5982,11 +5984,34 @@ export default class NpnCritiqueReplyModal extends Component {
         message: this._processingExampleErrorMessage(stage),
       };
       this._recordError("processing_example_upload", e, { stage }, "warn");
+      return false;
     } finally {
       if (!this._destroyed) {
         this.processingExampleUploading = false;
       }
     }
+  }
+
+  // Posting while the example uploads waits for it. Resolves false when it
+  // didn't make it, and the critic decides what to post.
+  async _finishExample() {
+    if (!this.processingExampleUploading) {
+      return true;
+    }
+    this.errorMessage = null;
+    this.statusMessage = i18n(
+      "npn_critique_reply.modal.processing_example.uploading"
+    );
+    const uploaded = await this._exampleUpload;
+    if (!this._destroyed) {
+      this.statusMessage = null;
+      if (!uploaded) {
+        this.errorMessage = i18n(
+          "npn_critique_reply.modal.processing_example.held_back"
+        );
+      }
+    }
+    return uploaded;
   }
 
   @action
@@ -9497,11 +9522,12 @@ export default class NpnCritiqueReplyModal extends Component {
     // The words on their way out can't be posted.
     await this._discarding;
     const finishedTake = await this._finishVoiceNote();
+    const finishedExample = finishedTake && (await this._finishExample());
     if (this._destroyed || this._leaving) {
       return;
     }
     this.isPosting = false;
-    if (!finishedTake) {
+    if (!finishedExample) {
       this._bringMessageIntoView();
       return;
     }

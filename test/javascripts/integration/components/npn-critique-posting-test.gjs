@@ -5,6 +5,7 @@ import {
   find,
   render,
   settled,
+  triggerEvent,
   waitFor,
   waitUntil,
 } from "@ember/test-helpers";
@@ -22,12 +23,14 @@ const WORKSPACE = ".npn-critique-reply-modal";
 const TEXT = `${WORKSPACE} textarea`;
 const POST = `${WORKSPACE}__post`;
 const ERROR = `${WORKSPACE}__inline-message.--error`;
+const STATUS = `${WORKSPACE}__inline-message.--status`;
 const LAYOUT = `${WORKSPACE}__layout`;
 const NOTICE = `${WORKSPACE}__draft-notice`;
 const TRY_AGAIN = `${WORKSPACE}__load-work`;
 const WITHOUT_VISUAL_NOTES = `${WORKSPACE}__fallback-action`;
 const PHOTOGRAPHS = `${WORKSPACE}__image-picker button`;
 const RECORDER = ".npn-critique-voice-recorder";
+const EXAMPLE = "#npn-critique-reply-processing-example-input";
 const QUESTION = ".dialog-body";
 const YES = ".dialog-footer .btn-danger";
 const NO = ".dialog-footer .btn-default";
@@ -131,6 +134,10 @@ module("Integration | Component | npn critique | posting", function (hooks) {
       await click(`${RECORDER}__record`);
       await waitFor(`${RECORDER}__stop`);
     };
+    this.chooseExample = () =>
+      triggerEvent(EXAMPLE, "change", {
+        files: [new File(["pixels"], "mine.jpg", { type: "image/jpeg" })],
+      });
     // Exporting a picture takes time that the test helpers don't know of.
     this.untilDone = async (selector) => {
       await waitUntil(() => find(selector) || !find(WORKSPACE), {
@@ -196,6 +203,48 @@ module("Integration | Component | npn critique | posting", function (hooks) {
 
     await click(POST);
     assert.strictEqual(this.saved.length, 1, "the next press posts the words");
+  });
+
+  test("posting while the example uploads includes it", async function (assert) {
+    let arrive;
+    pretender.post(
+      "/uploads.json",
+      () => new Promise((resolve) => (arrive = resolve))
+    );
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    this.chooseExample();
+    await waitUntil(() => arrive);
+    find(POST).click();
+    await waitFor(STATUS);
+    assert.deepEqual(this.saved, [], "the critique waits");
+
+    arrive(response({ url: "/uploads/mine.jpg", short_url: "upload://mine" }));
+    await this.untilDone(ERROR);
+    assert.dom(WORKSPACE).doesNotExist();
+    assert.strictEqual(this.saved.length, 1);
+    assert.true(this.saved[0].raw.includes("upload://mine"));
+  });
+
+  test("an example that can't be uploaded holds the critique back", async function (assert) {
+    let arrive;
+    pretender.post(
+      "/uploads.json",
+      () => new Promise((resolve) => (arrive = resolve))
+    );
+    await this.open();
+    await fillIn(TEXT, "The reeds glow.");
+    this.chooseExample();
+    await waitUntil(() => arrive);
+    find(POST).click();
+    await waitFor(STATUS);
+    arrive(serverError());
+    await this.untilDone(ERROR);
+
+    assert.dom(ERROR).includesText("hasn't been posted");
+    assert.dom(STATUS).doesNotExist();
+    assert.deepEqual(this.saved, []);
+    assert.dom(TEXT).isEnabled().hasValue("The reeds glow.");
   });
 
   test("a failure from Preview shows its message", async function (assert) {
