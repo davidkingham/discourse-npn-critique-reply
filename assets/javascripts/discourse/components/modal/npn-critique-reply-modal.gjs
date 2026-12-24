@@ -22,6 +22,7 @@ import { ajax } from "discourse/lib/ajax";
 import dAutocomplete from "discourse/ui-kit/modifiers/d-autocomplete";
 import dAvatar from "discourse/ui-kit/helpers/d-avatar";
 import dIcon from "discourse/ui-kit/helpers/d-icon";
+import { USER_OPTION_COMPOSITION_MODES } from "discourse/lib/constants";
 import { isTesting } from "discourse/lib/environment";
 import getURL, { getURLWithCDN } from "discourse/lib/get-url";
 import { cook } from "discourse/lib/text";
@@ -70,6 +71,7 @@ import {
   updateCritique as updateCritiqueRequest,
   wasRefused,
 } from "../../lib/npn-critique-reply-api";
+import { richEditorLoads } from "../../lib/npn-critique-reply-rich-editor";
 import { rememberSavedDraft } from "../../lib/npn-critique-reply-eligibility";
 import PostKeys from "../../lib/npn-critique-reply-post-keys";
 import {
@@ -1027,10 +1029,11 @@ export default class NpnCritiqueReplyModal extends Component {
   _workSettled = null;
   _workAttempt = 0;
 
-  // What a lost connection can also have kept from loading (see _reloadParts).
+  // A lost connection can also have kept the photograph from loading (see
+  // _reloadPhotograph) or the rich editor (see _chooseEditor).
   @tracked reloadingImage = false;
-  @tracked reloadingEditor = false;
-  _focusEditorOnSetup = false;
+  @tracked editorChosen = false;
+  @tracked richEditorLost = false;
 
   // Leaving with unsaved work (see confirmLeave):
   //   _savedWork     — the critique as it stood when it was opened, or as
@@ -1345,8 +1348,7 @@ export default class NpnCritiqueReplyModal extends Component {
 
     // Resume-from-dock asks us to land focus in the writing field;
     // deferred so it wins after DModal's focus-trap setup.
-    if (this.args.model?.focusWriting || this._focusEditorOnSetup) {
-      this._focusEditorOnSetup = false;
+    if (this.args.model?.focusWriting) {
       setTimeout(() => {
         if (this._destroyed) {
           return;
@@ -1894,6 +1896,8 @@ export default class NpnCritiqueReplyModal extends Component {
     // willDestroy).
     this._setupGlobalErrorCapture();
 
+    this._chooseEditor();
+
     this.router.on("routeWillChange", this, this._onRouteWillChange);
     window.addEventListener("beforeunload", this._onBeforeUnload);
     window.addEventListener("pagehide", this._saveAsPageGoes);
@@ -2329,6 +2333,31 @@ export default class NpnCritiqueReplyModal extends Component {
   // unaffected. Off by default — see the matching site setting.
   get richEditorEnabled() {
     return this.siteSettings.npn_critique_reply_rich_editor_experiment;
+  }
+
+  // DEditor shows no box at all when the rich editor's code doesn't come, and
+  // says nothing. So the workspace waits for that code first. Without it,
+  // DEditor gets its plain Markdown box for as long as this workspace is open.
+  // The critic's own choice of editor stays as it is.
+  async _chooseEditor() {
+    if (this.richEditorEnabled && this.currentUser?.useRichEditor) {
+      try {
+        await richEditorLoads();
+      } catch (e) {
+        if (this._destroyed) {
+          return;
+        }
+        this._recordError("rich_editor_load", e, null, "warn");
+        this.richEditorLost = true;
+      }
+    }
+    this.editorChosen = true;
+  }
+
+  get forcedEditorMode() {
+    return this.richEditorLost
+      ? USER_OPTION_COMPOSITION_MODES.markdown
+      : undefined;
   }
 
   // Inline `style` for the modal root. Sets the height custom property
@@ -10521,7 +10550,7 @@ export default class NpnCritiqueReplyModal extends Component {
     };
 
     if (this.workLoadFailed) {
-      this._reloadParts();
+      this._reloadPhotograph();
     }
     this.workPending = true;
     this.workLoading = true;
@@ -10580,21 +10609,17 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   startFresh() {
     this._workAttempt++;
-    this._reloadParts();
+    this._reloadPhotograph();
     this._startWriting();
   }
 
-  // Without a connection the photograph, its tools and the editor's own code
-  // don't load either, and none of them tries again by itself. An editor that
-  // is there stays, with its cursor and its undo history.
-  _reloadParts() {
+  // Without a connection the photograph and its tools don't load either, and
+  // they don't try again by themselves.
+  _reloadPhotograph() {
     this.reloadingImage = true;
-    this.reloadingEditor = this.richEditorEnabled && !this.#textManipulation;
-    this._focusEditorOnSetup = this.reloadingEditor;
     next(() => {
       if (!this._destroyed) {
         this.reloadingImage = false;
-        this.reloadingEditor = false;
       }
     });
   }
@@ -14158,6 +14183,15 @@ export default class NpnCritiqueReplyModal extends Component {
                 class="npn-critique-reply-modal__sr-only"
               >{{this.writingPanelHeading}}</label>
 
+              {{#if this.richEditorLost}}
+                <p
+                  class="npn-critique-reply-modal__inline-message --status npn-critique-reply-modal__plain-editor-note"
+                  role="status"
+                >
+                  {{i18n "npn_critique_reply.modal.plain_editor"}}
+                </p>
+              {{/if}}
+
               {{#if this.richEditorEnabled}}
                 {{! EXPERIMENTAL rich (WYSIWYG) editor. The value stays
                     markdown, so it feeds the same draft/preview/post
@@ -14179,11 +14213,12 @@ export default class NpnCritiqueReplyModal extends Component {
                       prior context's text on screen. Each binds value/change
                       to its OWN field so a late teardown change cannot
                       clobber the other context. }}
-                  {{#if this.writingContextIsImage}}
+                  {{#if (and this.editorChosen this.writingContextIsImage)}}
                     <DEditor
                       @value={{this._activeImageNotes}}
                       @change={{this.onImageNotesChange}}
                       @onSetup={{this.setupEditorManipulation}}
+                      @forceEditorMode={{this.forcedEditorMode}}
                       @topicId={{this.topic.id}}
                       @categoryId={{this.topic.category_id}}
                       @placeholder={{i18n
@@ -14195,11 +14230,12 @@ export default class NpnCritiqueReplyModal extends Component {
                       class="npn-critique-reply-modal__editor"
                       data-writing-context="image"
                     />
-                  {{else if (not this.reloadingEditor)}}
+                  {{else if this.editorChosen}}
                     <DEditor
                       @value={{this.overallCritiqueText}}
                       @change={{this.onOverallCritiqueChange}}
                       @onSetup={{this.setupEditorManipulation}}
+                      @forceEditorMode={{this.forcedEditorMode}}
                       @topicId={{this.topic.id}}
                       @categoryId={{this.topic.category_id}}
                       @placeholder={{this.overallCritiquePlaceholder}}

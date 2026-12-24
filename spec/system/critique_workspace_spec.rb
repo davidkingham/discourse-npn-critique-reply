@@ -46,22 +46,121 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css("#reply-control.open .d-editor-input")
   end
 
-  # The editor's own code is loaded on demand too.
-  it "can be written in after it was opened without a connection" do
-    critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:rich])
-    visit topic.url
-    expect(page).to have_css(".npn-critique-reply-invitation-panel__start")
+  # Discourse loads the code of its rich editor on demand.
+  context "when the rich editor's code is lost" do
+    let(:start) { ".npn-critique-reply-invitation-panel__start" }
+    let(:rich_editor) { ".npn-critique-reply-modal .ProseMirror" }
+    let(:plain_editor) { ".npn-critique-reply-modal textarea.d-editor-input" }
+    let(:note) { ".npn-critique-reply-modal__plain-editor-note" }
+    let(:recording) { Fabricate(:upload, user: critic, extension: "m4a") }
+    let(:words) { <<~MD.strip }
+      The reeds *glow*.
 
-    PageObjects::CDP.new.with_network_disconnected do
-      find(".npn-critique-reply-invitation-panel__start").click
-      expect(page).to have_css(".npn-critique-reply-modal__load-work")
-      expect(page).to have_no_css(".npn-critique-reply-modal .d-editor-input")
+      [quote="#{photographer.username}, post:1, topic:#{topic.id}"]
+      Does the light on the ridge hold your eye?
+      [/quote]
+
+      It does, like [here](https://example.com/ridge):
+
+      ![ridge|690x460](#{upload.short_url})
+    MD
+
+    before do
+      SiteSetting.npn_critique_reply_voice_note_experiment = true
+      critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:rich])
     end
-    find(".npn-critique-reply-modal__load-work").click
 
-    find(".npn-critique-reply-modal .d-editor-input").send_keys("The reeds glow.")
-    expect(page).to have_css(".npn-critique-reply-modal .d-editor-input", text: "The reeds glow.")
-    expect(page).to have_no_css(".npn-critique-reply-modal__load-work")
+    def save_draft
+      DiscourseNpnCritiqueReply::DraftStore.save(
+        user_id: critic.id,
+        topic_id: topic.id,
+        payload:
+          DiscourseNpnCritiqueReply::DraftNormalizer.normalize(
+            {
+              "overall_critique_text" => words,
+              "voice_note" => {
+                "upload" => {
+                  "short_url" => recording.short_url,
+                  "url" => recording.url,
+                },
+                "duration_ms" => 2000,
+              },
+            },
+            topic_id: topic.id,
+            user_id: critic.id,
+          ),
+      )
+    end
+
+    # Every script of Discourse's own that the open page still asks for. The
+    # names of the files change with each build. While a route is set, the
+    # browser doesn't take them from its cache either.
+    def lose_scripts
+      scripts = %r{/assets/js/}
+      page.driver.with_browser_page do |browser_page|
+        browser_page.route(scripts, ->(route, _request) { route.abort })
+        yield
+      ensure
+        browser_page.unroute(scripts)
+      end
+    end
+
+    it "opens a draft in the plain editor, and posts it" do
+      save_draft
+      visit topic.url
+      expect(page).to have_css(start)
+
+      lose_scripts do
+        find(start).click
+        expect(page).to have_css(note)
+        expect(find(plain_editor).value).to eq(words)
+        expect(page).to have_css(".npn-critique-voice-recorder__player")
+
+        find(plain_editor).send_keys(%i[control end], " And the sky.")
+        find(".npn-critique-reply-modal__post").click
+        expect(page).to have_no_css(".npn-critique-reply-modal")
+      end
+
+      raw = topic.posts.find_by(user: critic).raw
+      expect(raw).to start_with("#{words} And the sky.")
+      expect(raw).to include(recording.short_url)
+    end
+
+    it "brings the rich editor back after a reload" do
+      visit topic.url
+      expect(page).to have_css(start)
+      lose_scripts do
+        find(start).click
+        find(plain_editor).send_keys("The reeds *glow*.")
+        expect(page).to have_css(".npn-critique-reply-modal__draft-status--saved")
+      end
+
+      visit topic.url
+      find(start).click
+      expect(page).to have_css("#{rich_editor} em", text: "glow")
+      expect(page).to have_no_css(note)
+      expect(critic.user_option.reload.composition_mode).to eq(
+        UserOption.composition_mode_types[:rich],
+      )
+    end
+
+    it "can be written in when it was opened without a connection" do
+      visit topic.url
+      expect(page).to have_css(start)
+
+      lose_scripts do
+        PageObjects::CDP.new.with_network_disconnected do
+          find(start).click
+          expect(page).to have_css(".npn-critique-reply-modal__load-work")
+          find(plain_editor).send_keys("The reeds glow.")
+        end
+      end
+      find(".npn-critique-reply-modal__load-work").click
+
+      expect(page).to have_no_css(".npn-critique-reply-modal__load-work")
+      expect(page).to have_css("#{plain_editor}:focus")
+      expect(page).to have_field(with: "The reeds glow.")
+    end
   end
 
   it "keeps a correction made with Discourse's own editor" do

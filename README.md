@@ -50,6 +50,10 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   it there. When only the view has changed, like the photograph shown, only that
   is saved, and only if the draft on the server is still the same one. A draft
   is kept for 30 days (a setting) after it was last saved or opened.
+- **Always a box to write in**: Discourse's rich editor is a file of its own. If
+  it's lost on the way, or silent for ten seconds, the workspace opens with
+  Discourse's plain Markdown box and a line that says so. The member's own choice
+  of editor doesn't change, and the rich editor is back after a reload.
 - **Unfinished critiques**: while a member has a saved draft, one line on Home
   leads back into the one saved last, with one press. All of them are on the
   member's Drafts page, above Discourse's own, with the day each one is kept

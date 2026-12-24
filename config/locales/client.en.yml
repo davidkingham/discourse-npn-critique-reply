@@ -306,6 +306,9 @@ en:
         # textarea — signals that the field behaves like the composer
         # for the parts that matter (links, mentions, markdown).
         markdown_supported: "Markdown, links, and @mentions are supported."
+        # Above the plain box that takes the place of the rich editor when that
+        # one couldn't be loaded.
+        plain_editor: "The usual writing box didn't load. This plain one posts the same way."
         # Insert-link toolbar + sub-modal copy. The toolbar is a small
         # affordance above the critique textarea; the sub-modal opens on
         # top of the critique modal and writes Markdown link syntax at
