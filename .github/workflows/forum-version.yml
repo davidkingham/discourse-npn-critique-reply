@@ -66,15 +66,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Point the forum's branch at the tested commit
+      - name: Move the forum's branch forward to the tested commit
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ needs.forum.outputs.branch }}
         run: |
           set -euo pipefail
           ref="heads/$BRANCH"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/$ref" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          if current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" --jq .object.sha 2>/dev/null); then
+            # Only ever forward: without force, GitHub refuses an update that would drop
+            # commits. If it does, merge the branch's own commits into main first.
+            new=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$GITHUB_SHA" --jq .total_commits)
+            if [ "$new" = 0 ]; then echo "$BRANCH already contains $GITHUB_SHA"; exit 0; fi
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/$ref" -f sha="$GITHUB_SHA" >/dev/null
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/$ref" -f sha="$GITHUB_SHA" >/dev/null
           fi

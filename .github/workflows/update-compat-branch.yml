@@ -1,8 +1,8 @@
 name: Update compat branch
 
 # Production-hardening. Whenever "Plugin Tests" passes against the latest core
-# on a scheduled or main run, point this plugin's `d-compat/<core major.minor>`
-# branch at that verified commit.
+# on the weekly run, or on a push to or manual run of main, move this plugin's
+# `d-compat/<core major.minor>` branch forward to that verified commit.
 #
 # Discourse core's plugin checkout (Discourse.find_compatible_git_resource ->
 # find_compatible_git_branch) looks for `origin/d-compat/<MAJOR>.<MINOR>` of the
@@ -30,7 +30,8 @@ jobs:
     if: >
       github.event.workflow_run.conclusion == 'success' &&
       (github.event.workflow_run.event == 'schedule' ||
-       github.event.workflow_run.head_branch == 'main')
+       (github.event.workflow_run.head_branch == 'main' &&
+        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -48,13 +49,17 @@ jobs:
           echo "Core latest = $string  ->  d-compat/$mm"
           echo "branch=d-compat/$mm" >> "$GITHUB_OUTPUT"
 
-      - name: Point compat branch at the verified commit
+      - name: Move compat branch forward to the verified commit
         run: |
           set -euo pipefail
           branch='${{ steps.core.outputs.branch }}'
           ref="heads/$branch"
-          if gh api "repos/$REPO/git/refs/$ref" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$REPO/git/refs/$ref" -f sha="$SHA" -F force=true >/dev/null
+          if current=$(gh api "repos/$REPO/git/ref/$ref" --jq .object.sha 2>/dev/null); then
+            # Only ever forward: without force, GitHub refuses an update that would drop
+            # commits. If it does, merge the branch's own commits into main first.
+            new=$(gh api "repos/$REPO/compare/$current...$SHA" --jq .total_commits)
+            if [ "$new" = 0 ]; then echo "$branch already contains $SHA"; exit 0; fi
+            gh api -X PATCH "repos/$REPO/git/refs/$ref" -f sha="$SHA" >/dev/null
             echo "Updated $branch -> $SHA"
           else
             gh api -X POST "repos/$REPO/git/refs" -f ref="refs/$ref" -f sha="$SHA" >/dev/null
