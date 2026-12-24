@@ -31,6 +31,10 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 - **The photograph, larger**: with no annotation tool chosen, pressing the
   photograph, or the empty space beside it, opens the same full-size view as
   "View Full Size". A chosen tool owns every press.
+- **In a short window**: the docked workspace is too low there to show the
+  photograph and the text, so in a window under 600px high (a browser zoomed in
+  to 150%, say) it opens full screen. The ⤢ button goes back to the docked
+  panel, and a critic who has set a height for the panel keeps it docked.
 - **Processing example** (optional): download the reference image, process it
   externally, and re-upload one example (post custom field
   `npn_processing_example`). Gated globally and per-topic.

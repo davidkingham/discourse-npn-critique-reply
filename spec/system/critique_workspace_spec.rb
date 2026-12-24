@@ -112,6 +112,84 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css(".npn-critique-reply-modal__visual-notes-toolbar")
   end
 
+  # A browser zoomed in to 150% has a window about this low.
+  context "when the window is short" do
+    let(:start) { ".npn-critique-reply-invitation-panel__start" }
+    let(:fullscreen) { ".npn-critique-reply-modal--fullscreen" }
+    let(:toggle) { ".npn-critique-reply-modal__fullscreen-toggle" }
+
+    before { SiteSetting.npn_critique_reply_docked_experiment = true }
+
+    def expect_docked
+      expect_workspace
+      expect(page).to have_no_css(fullscreen)
+    end
+
+    it "fills the window until the critic docks it" do
+      visit topic.url
+      resize_window(width: 911, height: 433) do
+        find(start).click
+        expect(page).to have_css(fullscreen)
+        expect(page).to have_css("#{toggle}[aria-pressed='true']")
+
+        find(toggle).click
+        expect_docked
+        expect(page).to have_css("#{toggle}[aria-pressed='false']:focus")
+        resize_window(height: 500) { expect_docked }
+
+        find(toggle).click
+        expect(page).to have_css(fullscreen)
+      end
+      expect(page).to have_css(fullscreen)
+    end
+
+    it "follows the window while the critic hasn't chosen" do
+      visit topic.url
+      find(start).click
+      expect_docked
+      resize_window(width: 911, height: 433) { expect(page).to have_css(fullscreen) }
+      expect_docked
+    end
+
+    it "keeps a height that the critic has set" do
+      visit topic.url
+      page.execute_script("localStorage.setItem('npn-critique-reply.docked-height', '300')")
+      visit topic.url
+      resize_window(width: 911, height: 433) do
+        find(start).click
+        expect_docked
+        find(toggle).click
+        expect(page).to have_css(fullscreen)
+      end
+    end
+
+    # A hidden handle would lose the keyboard's place, and Tab finds no way
+    # back into the workspace from there.
+    it "keeps the keyboard's place on the handle" do
+      visit topic.url
+      find(start).click
+      expect(page).to have_css("#{toggle}:focus")
+      handle = find(".npn-critique-reply-modal__resizer")
+      handle.execute_script("this.focus()")
+      resize_window(width: 911, height: 433) do
+        expect(page).to have_css(fullscreen)
+        expect(page).to have_css(".npn-critique-reply-modal__resizer:focus")
+      end
+    end
+
+    it "lets the photograph shrink to fit in one column" do
+      topic.upsert_custom_fields("npn_original_primary_image_upload_id" => upload.id)
+      visit topic.url
+      find(start).click
+      photo = find(".npn-critique-image-reference__img")
+      resize_window(width: 683, height: 325) do
+        try_until_success do
+          expect(photo.evaluate_script("getComputedStyle(this).maxHeight")).to eq("200px")
+        end
+      end
+    end
+  end
+
   context "when the photograph is hidden" do
     let(:start) { ".topic-footer-main-buttons .npn-critique-reply-start" }
     let(:editor) { ".npn-critique-reply-modal .d-editor-input" }

@@ -29,6 +29,7 @@ import DiscourseURL from "discourse/lib/url";
 import TextareaTextManipulation, {
   TextareaAutocompleteHandler,
 } from "discourse/lib/textarea-text-manipulation";
+import TrackedMediaQuery from "discourse/lib/tracked-media-query";
 import userSearch from "discourse/lib/user-search";
 import Composer from "discourse/models/composer";
 import Draft from "discourse/models/draft";
@@ -246,6 +247,9 @@ function writeNumber(key, value) {
 // header without overlapping it.
 const STORAGE_KEY_DOCKED_HEIGHT = "npn-critique-reply.docked-height";
 const DOCKED_MIN_HEIGHT = 220;
+// The workspace fills a window lower than this by itself. Up to 720px wide
+// there is one column, which fills the window anyway.
+const SHORT_WINDOW = "(min-width: 721px) and (max-height: 599.98px)";
 // Fallback site-header height (~4em) when `--header-offset` can't be read,
 // matching the core composer's `var(--header-offset, 4em)`.
 const DOCKED_HEADER_FALLBACK_PX = 64;
@@ -403,10 +407,10 @@ export default class NpnCritiqueReplyModal extends Component {
   // the "Aa" toggle shows it — which also surfaces the built-in
   // Markdown/WYSIWYG switch that lives in that toolbar.
   @tracked critiqueToolbarOpen = false;
-  // Whether the workspace is maximized to fill the viewport, like the
-  // standard composer's fullscreen. Purely a layout state (a modifier
-  // class); toggling it changes nothing about drafts, panes, or tools.
-  @tracked _fullscreen = false;
+  // What the critic chose with the fullscreen button: true, false, or null
+  // for no choice yet. See `isFullscreen`.
+  @tracked _fullscreenChoice = null;
+  _shortWindow = new TrackedMediaQuery(SHORT_WINDOW);
   _linkPreservedSelection = null;
 
   // Docked-experiment resize state (gated by the
@@ -1062,6 +1066,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this._autosaver = null;
     // Drop any in-flight docked-resize window listeners.
     this._teardownDockedResize();
+    this._shortWindow.teardown();
     // Stop advertising this as the open workspace so the native-Quote
     // override reverts to native quoting. Covers close AND minimize
     // (minimize destroys the modal too).
@@ -1394,6 +1399,23 @@ export default class NpnCritiqueReplyModal extends Component {
     this.critiqueToolbarOpen = !this.critiqueToolbarOpen;
   }
 
+  // Whether the workspace is maximized to fill the viewport, like the
+  // standard composer's fullscreen. Purely a layout state (a modifier
+  // class); it changes nothing about drafts, panes, or tools.
+  //
+  // In a short window, which is also what a browser zoomed in has, the
+  // docked panel shows too little of the photograph and the text. So the
+  // workspace is maximized there until the critic says otherwise, with the
+  // button or by having set a height of their own.
+  get isFullscreen() {
+    if (this._fullscreenChoice !== null) {
+      return this._fullscreenChoice;
+    }
+    const hasOwnHeight =
+      this.dockedExperimentEnabled && this._dockedHeightPx !== null;
+    return this._shortWindow.matches && !hasOwnHeight;
+  }
+
   // Maximize / restore the workspace, like the standard composer's
   // fullscreen toggle. Layout-only: a `--fullscreen` modifier class drives
   // the CSS; no draft/pane/tool state is touched, so toggling is free and
@@ -1401,18 +1423,18 @@ export default class NpnCritiqueReplyModal extends Component {
   // `_dockedHeightPx`).
   @action
   toggleFullscreen() {
-    this._fullscreen = !this._fullscreen;
+    this._fullscreenChoice = !this.isFullscreen;
   }
 
   // Icon + tooltip/aria for the fullscreen toggle, matching the composer's
   // expand/compress affordance.
   get fullscreenIcon() {
-    return this._fullscreen ? "discourse-compress" : "discourse-expand";
+    return this.isFullscreen ? "discourse-compress" : "discourse-expand";
   }
 
   get fullscreenLabel() {
     return i18n(
-      this._fullscreen
+      this.isFullscreen
         ? "npn_critique_reply.modal.fullscreen.exit"
         : "npn_critique_reply.modal.fullscreen.enter"
     );
@@ -2264,7 +2286,7 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.previewMode) {
       parts.push("npn-critique-reply-modal--preview");
     }
-    if (this._fullscreen) {
+    if (this.isFullscreen) {
       parts.push("npn-critique-reply-modal--fullscreen");
     }
     if (this.dockedExperimentEnabled) {
@@ -11670,7 +11692,7 @@ export default class NpnCritiqueReplyModal extends Component {
           @action={{this.toggleFullscreen}}
           @translatedAriaLabel={{this.fullscreenLabel}}
           @translatedTitle={{this.fullscreenLabel}}
-          aria-pressed={{if this._fullscreen "true" "false"}}
+          aria-pressed={{if this.isFullscreen "true" "false"}}
         />
         {{! Minimize sits in the header next to the X, styled like the
             composer's collapse control (transparent, angles-down). It
