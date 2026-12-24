@@ -110,12 +110,13 @@ export function revisionLine(version) {
 // adds nothing to the words but the recording and the revision's line, so all
 // the rest belongs to the critic, also an image that came in with Discourse's
 // own editor. What the post has now counts: a recording that was taken out
-// stays out, and one that was put in its place is the voice note.
+// stays out. Any other one stays in the text, since it may be somebody else's,
+// in a quote.
 export function readVoiceCritique({ raw, payload, versions }) {
   const stored = voiceNoteFromPayload(payload);
   const embeds = raw.match(new RegExp(VOICE_NOTE_EMBED_PATTERN, "g")) ?? [];
-  const kept = stored && embeds.find((e) => e.includes(`(${stored.shortUrl})`));
-  const embed = kept ?? embeds[0];
+  const embed =
+    stored && embeds.find((e) => e.includes(`(${stored.shortUrl})`));
 
   let text = embed ? raw.replace(embed, () => "\n\n") : raw;
   text = text.replace(/\n{3,}/g, "\n\n").trim();
@@ -133,7 +134,7 @@ export function readVoiceCritique({ raw, payload, versions }) {
 
   return {
     text,
-    voiceNote: kept ? stored : parseVoiceNoteFromRaw(embed),
+    voiceNote: embed ? stored : null,
     versionKey: version?.key ?? null,
   };
 }

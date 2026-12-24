@@ -38,9 +38,10 @@ module("Unit | Lib | npn critique | read a voice critique", function () {
       "a recording that was taken out"
     );
 
-    const { voiceNote } = read(`The reeds glow.\n\n${REPLACED}`);
-    assert.strictEqual(voiceNote.shortUrl, "upload://second.m4a");
-    assert.strictEqual(voiceNote.timeline, undefined, "the pointer belongs to the first one");
+    const quoted = `[quote="Heron"]\n${REPLACED}\n[/quote]\n\nI agree.`;
+    const { text, voiceNote } = read(quoted);
+    assert.strictEqual(voiceNote, null, "somebody else's isn't the critic's");
+    assert.strictEqual(text, quoted);
   });
 
   test("everything else stays in the text", function (assert) {
