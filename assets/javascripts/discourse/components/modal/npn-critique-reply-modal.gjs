@@ -14183,13 +14183,18 @@ export default class NpnCritiqueReplyModal extends Component {
                 class="npn-critique-reply-modal__sr-only"
               >{{this.writingPanelHeading}}</label>
 
-              {{#if this.richEditorLost}}
-                <p
-                  class="npn-critique-reply-modal__inline-message --status npn-critique-reply-modal__plain-editor-note"
-                  role="status"
-                >
-                  {{i18n "npn_critique_reply.modal.plain_editor"}}
-                </p>
+              {{! The region is there before the line, since a screen reader
+                  only reads what is added to one that it already knows. }}
+              {{#if (or (not this.editorChosen) this.richEditorLost)}}
+                <div role="status">
+                  {{#if this.richEditorLost}}
+                    <p
+                      class="npn-critique-reply-modal__inline-message --status npn-critique-reply-modal__plain-editor-note"
+                    >
+                      {{i18n "npn_critique_reply.modal.plain_editor"}}
+                    </p>
+                  {{/if}}
+                </div>
               {{/if}}
 
               {{#if this.richEditorEnabled}}

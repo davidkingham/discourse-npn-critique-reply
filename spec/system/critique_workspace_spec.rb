@@ -51,7 +51,7 @@ describe "NPN critique reply | the critique workspace opens" do
     let(:start) { ".npn-critique-reply-invitation-panel__start" }
     let(:rich_editor) { ".npn-critique-reply-modal .ProseMirror" }
     let(:plain_editor) { ".npn-critique-reply-modal textarea.d-editor-input" }
-    let(:note) { ".npn-critique-reply-modal__plain-editor-note" }
+    let(:note) { "[role=status] > .npn-critique-reply-modal__plain-editor-note" }
     let(:recording) { Fabricate(:upload, user: critic, extension: "m4a") }
     let(:words) { <<~MD.strip }
       The reeds *glow*.
