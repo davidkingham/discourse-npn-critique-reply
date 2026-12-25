@@ -14,6 +14,7 @@ import ModalContainer from "discourse/components/modal-container";
 import DialogHolder from "discourse/dialog-holder/components/dialog-holder";
 import { setupRenderingTest } from "discourse/tests/helpers/component-test";
 import pretender, { response } from "discourse/tests/helpers/create-pretender";
+import { i18n } from "discourse-i18n";
 import NpnCritiqueReplyModal from "discourse/plugins/discourse-npn-critique-reply/discourse/components/modal/npn-critique-reply-modal";
 
 const WORKSPACE = ".npn-critique-reply-modal";
@@ -175,6 +176,49 @@ module("Integration | Component | npn critique | draft", function (hooks) {
       this.saved.at(-1).overall_critique_text,
       "Quiet water."
     );
+  });
+
+  test("reads aloud the saves that a critic needs to hear of", async function (assert) {
+    let answer = () => response({ success: true });
+    pretender.put(URL, () => answer());
+    // One that is taken up again: its saves are no less news.
+    await this.open();
+
+    let before = 0;
+    const heard = () =>
+      getOwner(this)
+        .lookup("service:a11y")
+        .announcementHistory.slice(before)
+        .map(({ text }) => text);
+    const words = (status) =>
+      i18n(`npn_critique_reply.modal.drafts.status_${status}`);
+    const write = async (text, status) => {
+      before += heard().length;
+      await fillIn(TEXT, text);
+      window.dispatchEvent(new Event("pagehide"));
+      await waitFor(`${WORKSPACE}__draft-status--${status}`);
+      await settled();
+      assert.dom(`${WORKSPACE}__draft-status`).hasText(words(status), text);
+    };
+
+    await write("Reeds.", "saved");
+    assert.deepEqual(heard(), [words("saved")], "the first one");
+    await write("Reeds and ice.", "saved");
+    assert.deepEqual(heard(), [], "not the ones after it");
+    answer = serverError;
+    await write("Reeds and frost.", "error");
+    assert.deepEqual(heard(), [words("error")], "one that fails");
+    await write("Reeds and fog.", "error");
+    assert.deepEqual(heard(), [], "but not again while it goes on");
+    answer = () => response({ success: true });
+    await write("Reeds and snow.", "saved");
+    assert.deepEqual(heard(), [words("saved")], "that it works again");
+
+    before += heard().length;
+    await fillIn(TEXT, "Reeds and hail.");
+    await click(CLOSE);
+    assert.dom(WORKSPACE).doesNotExist();
+    assert.strictEqual(heard()[0], words("saving"), "one they wait for");
   });
 
   test("the topic knows whether there is a draft", async function (assert) {

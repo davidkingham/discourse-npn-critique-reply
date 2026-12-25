@@ -338,6 +338,7 @@ function historyIndex() {
 
 export default class NpnCritiqueReplyModal extends Component {
   @service siteSettings;
+  @service a11y;
   @service currentUser;
   @service toasts;
   @service dialog;
@@ -1008,6 +1009,10 @@ export default class NpnCritiqueReplyModal extends Component {
   //                            we just received.
   @tracked draftStatus = DRAFT_STATUS.IDLE;
   @tracked draftHasSaved = false;
+  // What was last read aloud of a save that ended, see _sayDraftStatus().
+  _saidDraftStatus = null;
+  // The critic is waiting for a save, to minimize or close the workspace.
+  _awaitingSave = false;
   @tracked draftRestoreNotice = null;
   // True while Minimize is awaiting its forced draft flush — drives the
   // button's disabled + "Saving…" state so the critic can't double-fire.
@@ -4632,8 +4637,13 @@ export default class NpnCritiqueReplyModal extends Component {
 
   // Words written before the saved draft arrived can only be saved with it.
   async _saveDraft() {
-    await this._workSettled;
-    await this._autosaver?.flush();
+    this._awaitingSave = true;
+    try {
+      await this._workSettled;
+      await this._autosaver?.flush();
+    } finally {
+      this._awaitingSave = false;
+    }
   }
 
   // Asks on top of the workspace, and resolves true for the red button.
@@ -10750,11 +10760,29 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
+  // For a critic who has the workspace read aloud. They hear of the first save,
+  // of the first that fails, and of the one after that. Every save would break in
+  // after each pause in their writing.
+  _sayDraftStatus() {
+    const status = this.draftStatus;
+    if (status === DRAFT_STATUS.SAVING) {
+      if (this._awaitingSave) {
+        this.a11y.announce(this.draftStatusLabel);
+      }
+    } else if (status !== this._saidDraftStatus) {
+      this.a11y.announce(this.draftStatusLabel);
+      this._saidDraftStatus = status;
+    }
+  }
+
   _onDraftSaveStatus(status, payload, saved) {
     if (this._destroyed) {
       return;
     }
     this.draftStatus = status;
+    if (!saved?.posted) {
+      this._sayDraftStatus();
+    }
     if (saved?.posted && !this.isPosting && !this._leaving) {
       // Nothing is stored: the words are in the post.
       this._savedWork = this._workSnapshot(payload);
@@ -11848,6 +11876,7 @@ export default class NpnCritiqueReplyModal extends Component {
     this.draftRestoreNotice = null;
     this.draftStatus = DRAFT_STATUS.IDLE;
     this.draftHasSaved = false;
+    this._saidDraftStatus = null;
     this._rememberSavedWork();
     queueMicrotask(() => {
       this._restoringDraft = false;
@@ -14777,12 +14806,12 @@ export default class NpnCritiqueReplyModal extends Component {
             upload fails. }}
 
         {{! Server-side draft status + Discard action. Quiet — sits in
-            the middle of the footer alongside the primary buttons. }}
+            the middle of the footer alongside the primary buttons. It isn't
+            read aloud as it changes, see _sayDraftStatus(). }}
         {{#if this.draftsEnabled}}
           <span
             class="npn-critique-reply-modal__draft-status
               npn-critique-reply-modal__draft-status--{{this.draftStatus}}"
-            aria-live="polite"
           >
             {{#if this.draftStatusLabel}}
               {{this.draftStatusLabel}}
