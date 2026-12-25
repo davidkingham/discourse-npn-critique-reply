@@ -1,5 +1,6 @@
 en:
   npn_critique_reply:
+    listen_to_recording: "Listen to the recording"
     errors:
       empty_raw: "Write a critique before posting."
       cannot_reply: "You do not have permission to reply to this topic."
