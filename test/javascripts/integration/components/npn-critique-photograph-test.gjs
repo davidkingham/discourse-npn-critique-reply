@@ -5,6 +5,7 @@ import {
   find,
   render,
   settled,
+  triggerKeyEvent,
   waitFor,
   waitUntil,
 } from "@ember/test-helpers";
@@ -409,5 +410,386 @@ module("Integration | Component | npn critique | photograph", function (hooks) {
     assert
       .dom(TEXT)
       .hasValue(`The reeds glow.\n\n${MARKDOWN}\n\nLike this.`);
+  });
+
+  module("in the rich editor", function (innerHooks) {
+    const RICH_TEXT = `${WORKSPACE} .ProseMirror`;
+    const PILLS = `${WORKSPACE}__image-picker-pill`;
+    const OVERALL = `${TABS}:first-child`;
+    const NOTES = `${TABS}:last-child`;
+
+    innerHooks.beforeEach(function () {
+      Object.assign(getOwner(this).lookup("service:site-settings"), {
+        rich_editor: true,
+        npn_critique_reply_rich_editor_experiment: true,
+        authorized_extensions: "*",
+      });
+      getOwner(this).lookup("service:current-user").set("user_option", {
+        composition_mode: 1,
+      });
+      this.draft = {
+        schema_version: 2,
+        selected_image_version_key: "original",
+        overall_critique_text: "There is 1 thing I love.",
+        image_notes_by_image: { 0: "A quiet frame." },
+      };
+      // The rich editor gives up on a picture after 30 seconds, in every test
+      // that is running by then.
+      this.clock = sinon.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "Date"],
+        shouldAdvanceTime: true,
+      });
+
+      // The rich editor reads the pictures of a pasted page like this.
+      const { fetch } = window;
+      sinon.stub(window, "fetch").callsFake((address, ...options) =>
+        String(address).startsWith("data:")
+          ? Promise.resolve(this.reading).then(
+              () => new Response(new Blob([address], { type: "image/png" }))
+            )
+          : fetch(address, ...options)
+      );
+      // The uploads that wait for an answer, by what is in the file.
+      this.uploads = new Map();
+      pretender.post("/uploads.json", async ({ requestBody }) => {
+        const contents = await requestBody.get("file").text();
+        return new Promise((resolve) => this.uploads.set(contents, resolve));
+      });
+
+      this.openRich = async (model) => {
+        await this.open(model);
+        await waitFor(RICH_TEXT, { timeout: 5000 });
+      };
+      this.send = (dataTransfer) =>
+        find(RICH_TEXT).lastElementChild.dispatchEvent(
+          new ClipboardEvent("paste", {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dataTransfer,
+          })
+        );
+      const dataAddress = (name) =>
+        name.startsWith("data:")
+          ? name
+          : `data:image/png;base64,${btoa(name)}`;
+      // A copied page that has the name of each picture before it.
+      this.pastePage = (...names) => {
+        const page = names.map(
+          (name) => `<p>${name}: <img src="${dataAddress(name)}"></p>`
+        );
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData("text/html", page.join(""));
+        dataTransfer.setData("text/plain", names.join(" "));
+        this.send(dataTransfer);
+      };
+      this.pasteSlowPage = async (...names) => {
+        this.pastePage(...names);
+        await waitUntil(() =>
+          names.every((name) => this.uploads.has(dataAddress(name)))
+        );
+      };
+      this.answer = async (name, answer) => {
+        const upload = {
+          ...UPLOAD,
+          url: `${PHOTO}?${name}`,
+          short_url: `upload://${name}.png`,
+        };
+        this.uploads.get(dataAddress(name))(answer ?? response(upload));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      this.refuse = (name) =>
+        this.answer(name, response(422, { errors: ["Too large."] }));
+      this.write = (words) => {
+        find(RICH_TEXT).focus();
+        document.execCommand("insertText", false, words);
+      };
+      this.undo = () =>
+        triggerKeyEvent(RICH_TEXT, "keydown", "Z", { ctrlKey: true });
+      this.post = async () => {
+        await click(POST);
+        await this.untilDone(ERROR);
+        return this.saved.at(-1)?.raw;
+      };
+    });
+
+    innerHooks.afterEach(async function () {
+      // A timer that is left on this clock would never come.
+      await settled();
+      this.clock.restore();
+    });
+
+    test("a photograph with brackets in its name", async function (assert) {
+      await this.openRich();
+      const name = "reeds (1).jpg";
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(createFile(name, "image/jpeg"));
+      this.send(dataTransfer);
+      await waitUntil(() => this.uploads.size);
+      await click(NOTES);
+      const [arrive] = this.uploads.values();
+      arrive(response({ ...UPLOAD, original_filename: name }));
+      await settled();
+      assert.true(
+        (await this.post()).includes(
+          "![reeds (1)|690x460](upload://reeds.jpeg)"
+        )
+      );
+    });
+
+    test("pictures of a pasted page arrive in another order, behind another text", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds", "pond", "mist");
+      await click(NOTES);
+      for (const name of ["mist", "reeds", "pond"]) {
+        await this.answer(name);
+      }
+      const raw = await this.post();
+      assert.true(raw.includes("reeds: ![image](upload://reeds.png)"));
+      assert.true(raw.includes("pond: ![image](upload://pond.png)"));
+      assert.true(raw.includes("mist: ![image](upload://mist.png)"));
+    });
+
+    test("a picture of a pasted page arrives after the critic went there and back", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds", "pond");
+      await click(NOTES);
+      await click(OVERALL);
+      await waitFor(RICH_TEXT);
+      this.write("Look");
+      await this.answer("pond");
+      this.write("There");
+      await this.answer("reeds");
+      const raw = await this.post();
+      assert.true(raw.includes("reeds: ![image](upload://reeds.png)"));
+      assert.true(raw.includes("pond: ![image](upload://pond.png)"));
+      assert.true(raw.includes("LookThere"), "the cursor stayed");
+    });
+
+    test("a picture of a pasted page stays with the notes of its image", async function (assert) {
+      const photograph = (index) => ({ index, url: PHOTO });
+      this.draft = {
+        ...this.draft,
+        active_writing_context: "image",
+        image_notes_by_image: { 0: "Notes one.", 1: "Notes two." },
+      };
+      await this.openRich({
+        metadata: {
+          ...METADATA,
+          submission_images: [photograph(0), photograph(1)],
+        },
+      });
+      await this.pasteSlowPage("reeds");
+      await click(`${PILLS}:nth-of-type(3)`);
+      assert.dom(RICH_TEXT).hasText("Notes two.");
+      await click(`${PILLS}:nth-of-type(2)`);
+      await click(`${PILLS}:nth-of-type(3)`);
+      await this.answer("reeds");
+      assert.dom(RICH_TEXT).hasText("Notes two.");
+      const [one, two] = (await this.post()).split("Notes two.");
+      assert.true(one.includes("reeds: ![image](upload://reeds.png)"));
+      assert.false(two.includes("reeds"));
+    });
+
+    test("pictures of a pasted page take longer than the rich editor waits", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds", "pond");
+      find(POST).click();
+      await waitFor(STATUS);
+      await this.clock.tickAsync(31000);
+      await this.answer("pond");
+      await this.answer("reeds");
+      await this.untilDone(ERROR);
+      const { raw } = this.saved[0];
+      assert.true(raw.includes("reeds: ![image](upload://reeds.png)"));
+      assert.true(raw.includes("pond: ![image](upload://pond.png)"));
+    });
+
+    test("one picture of a pasted page fails while another is slow", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds", "pond");
+      await click(NOTES);
+      find(POST).click();
+      await waitFor(STATUS);
+      await this.refuse("reeds");
+      await this.clock.tickAsync(31000);
+      await this.answer("pond");
+      await this.untilDone(ERROR);
+      assert.dom(QUESTION).includesText("Too large.");
+      assert.dom(ERROR).includesText("hasn't been posted");
+      assert.deepEqual(this.saved, []);
+
+      await click(OK);
+      const raw = await this.post();
+      assert.true(raw.includes("reeds: [Upload failed]"));
+      assert.true(raw.includes("pond: ![image](upload://pond.png)"));
+    });
+
+    test("a picture of a pasted page fails in the text on screen", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds", "pond");
+      await this.refuse("reeds");
+      assert.dom(RICH_TEXT).includesText("reeds: [Upload failed]");
+      await this.answer("pond");
+      await click(OK);
+      const raw = await this.post();
+      assert.true(raw.includes("reeds: \\[Upload failed\\]"));
+      assert.true(raw.includes("pond: ![image](upload://pond.png)"));
+    });
+
+    test("a deleted picture of a pasted page stays away until undo", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds");
+      await this.clock.tickAsync(1000);
+      find(RICH_TEXT).focus();
+      document.execCommand("selectAll");
+      this.write("The reeds glow.");
+      await this.answer("reeds");
+      assert.dom(`${RICH_TEXT} img[data-orig-src]`).doesNotExist();
+      assert.dom(RICH_TEXT).hasText("The reeds glow.");
+
+      await this.undo();
+      assert
+        .dom(`${RICH_TEXT} img[data-orig-src="upload://reeds.png"]`)
+        .exists({ count: 1 });
+      assert.true(
+        (await this.post()).includes("reeds: ![image](upload://reeds.png)")
+      );
+    });
+
+    test("one undo takes a pasted page away with its pictures", async function (assert) {
+      await this.openRich();
+      find(RICH_TEXT).focus();
+      document.execCommand("selectAll");
+      // The rich editor hears of the selection a moment later.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await this.pasteSlowPage("reeds", "pond");
+      // The editor's undo takes all changes within half a second together.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await this.answer("reeds");
+      assert.dom(RICH_TEXT).doesNotIncludeText("I love");
+      await this.undo();
+      assert.dom(RICH_TEXT).hasText("There is 1 thing I love.");
+      await this.answer("pond");
+      assert.false((await this.post()).includes("upload://"));
+    });
+
+    test("the critic goes to another image before a picture is read", async function (assert) {
+      this.draft = { ...this.draft, active_writing_context: "image" };
+      await this.openRich({
+        metadata: {
+          ...METADATA,
+          submission_images: [0, 1].map((index) => ({ index, url: PHOTO })),
+        },
+      });
+      let read;
+      this.reading = new Promise((resolve) => (read = resolve));
+      this.pastePage("reeds");
+      await click(`${PILLS}:nth-of-type(3)`);
+      read();
+      await waitFor(QUESTION);
+      await click(OK);
+      assert.true((await this.post()).includes("reeds: [Upload failed]"));
+    });
+
+    test("a picture that the rich editor can't read", async function (assert) {
+      await this.openRich();
+      this.reading = new Promise(() => {});
+      this.pastePage("reeds");
+      await this.post();
+      assert.dom(QUESTION).includesText("error uploading image");
+      assert.dom(ERROR).includesText("hasn't been posted");
+      assert.deepEqual(this.saved, []);
+      await click(OK);
+      assert.true((await this.post()).includes("reeds: [Upload failed]"));
+    });
+
+    test("the critic comes back to a picture that can't be read", async function (assert) {
+      await this.openRich();
+      this.reading = new Promise(() => {});
+      this.pastePage("reeds");
+      await click(NOTES);
+      await click(OK);
+      await click(OVERALL);
+      await waitFor(RICH_TEXT);
+      this.write("Look. ");
+      const raw = await this.post();
+      assert.true(raw.includes("Upload failed"));
+      assert.false(raw.includes("image"));
+    });
+
+    test("words of the critic's own that say [image]", async function (assert) {
+      this.draft.overall_critique_text = "I love `[image]` and [image].";
+      await this.openRich();
+      this.write("Look. ");
+      await this.pasteSlowPage("reeds");
+      await click(NOTES);
+      await this.answer("reeds");
+      const raw = await this.post();
+      assert.true(raw.includes("`[image]` and \\[image\\]."));
+      assert.true(raw.includes("reeds: ![image](upload://reeds.png)"));
+    });
+
+    test("no connection when a page is pasted", async function (assert) {
+      await this.openRich();
+      getOwner(this).lookup("service:session").csrfToken = null;
+      let isOffline = true;
+      pretender.get("/session/csrf", () =>
+        isOffline ? response(503, {}) : response({ csrf: "token" })
+      );
+      this.pastePage("reeds");
+      await waitFor(QUESTION);
+      isOffline = false;
+      await click(OK);
+      assert.dom(RICH_TEXT).includesText("reeds: [Upload failed]");
+      assert.false((await this.post()).includes("upload://"));
+    });
+
+    test("a picture with brackets in its own data", async function (assert) {
+      await this.openRich();
+      const drawing = "data:image/svg+xml,%3Csvg fill='rgb(9,9,9)'/%3E";
+      this.pastePage(drawing);
+      await waitFor(QUESTION);
+      await click(OK);
+      assert.dom(RICH_TEXT).includesText("[Upload failed]");
+      assert.false((await this.post()).includes("upload://"));
+    });
+
+    test("the critic leaves a pasted page before its pictures are read", async function (assert) {
+      await this.openRich();
+      let read;
+      this.reading = new Promise((resolve) => (read = resolve));
+      this.pastePage("reeds", "pond");
+      await click(NOTES);
+      read();
+      await waitFor(QUESTION);
+      assert.dom(QUESTION).includesText("error uploading image");
+      await click(OK);
+      const raw = await this.post();
+      assert.true(raw.includes("reeds: [Upload failed]"));
+      assert.true(raw.includes("pond: [Upload failed]"));
+      assert.strictEqual(this.uploads.size, 0);
+    });
+
+    test("the draft has no trace of a picture on its way", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds");
+      await click(`${WORKSPACE}__cancel`);
+      const { overall_critique_text } = this.drafts.at(-1);
+      assert.true(overall_critique_text.includes("reeds:"));
+      assert.false(overall_critique_text.includes("!["));
+      await click(NO);
+      await this.answer("reeds");
+    });
+
+    test("too many pictures on a pasted page", async function (assert) {
+      await this.openRich();
+      this.pastePage("reeds", "pond", "mist", "frost", "ice", "snow");
+      await waitFor(QUESTION);
+      await click(OK);
+      assert.dom(RICH_TEXT).includesText("reeds: [Upload failed]");
+      assert.dom(RICH_TEXT).includesText("snow: [Upload failed]");
+      assert.strictEqual(this.uploads.size, 0, "none of them was sent");
+      assert.false((await this.post()).includes("upload://"));
+    });
   });
 });

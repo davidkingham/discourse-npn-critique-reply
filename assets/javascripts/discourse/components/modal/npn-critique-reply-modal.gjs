@@ -372,7 +372,7 @@ export default class NpnCritiqueReplyModal extends Component {
   #usingDEditor = false;
 
   // Uploads what is pasted or dropped into the writing box.
-  _uploads = new WorkspaceUploads(this, () => this._textOnScreen());
+  _uploads = new WorkspaceUploads(this, () => this._texts());
 
   // Inline Insert-link form state. The form lives INSIDE this modal
   // (it replaces the toolbar row when open) instead of opening a
@@ -1417,9 +1417,7 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   #onRichEditorChange(text) {
-    if (text.includes("](blob:")) {
-      this._uploads.addFromRichEditor();
-    }
+    this._uploads.onRichText(text);
     this.clearValidationOnInput();
   }
 
@@ -2973,12 +2971,13 @@ export default class NpnCritiqueReplyModal extends Component {
       : "";
   }
 
-  // The text being written, for an upload that arrives when another one may
-  // be on screen.
-  _textOnScreen() {
+  // The overall critique and the notes of each image, for an upload that arrives
+  // when another one may be on screen.
+  _texts() {
     const modal = this;
-    const index = this.writingContextIsImage ? this._selectedImageIndex : null;
-    return {
+    const images = new Set(this._imageNotesByImageIndex.keys());
+    images.add(this._selectedImageIndex);
+    return [null, ...images].map((index) => ({
       get isOnScreen() {
         return modal.writingContextIsImage
           ? index === modal._selectedImageIndex
@@ -2999,7 +2998,7 @@ export default class NpnCritiqueReplyModal extends Component {
         }
         modal._autosaver?.schedule?.();
       },
-    };
+    }));
   }
 
   // Notes text for a given image index — the active image reads the
@@ -3131,6 +3130,7 @@ export default class NpnCritiqueReplyModal extends Component {
     if (next === this.activeWritingContext) {
       return;
     }
+    this._uploads.giveUpUnread();
     this.activeWritingContext = next;
     // Clicking back to Overall Critique means the critic found their
     // writing — retire the reassurance hint for good.
@@ -6253,6 +6253,10 @@ export default class NpnCritiqueReplyModal extends Component {
   }
 
   _switchImage(index) {
+    if (this.writingContextIsImage) {
+      this._uploads.giveUpUnread();
+    }
+
     const oldIndex = this._selectedImageIndex;
     // Snapshot the outgoing image's annotations so we can restore
     // them when the critic flips back. Tracked fields stay as the

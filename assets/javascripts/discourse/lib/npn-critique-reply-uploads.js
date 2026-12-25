@@ -1,4 +1,5 @@
 import { service } from "@ember/service";
+import { cacheShortUploadUrl } from "pretty-text/upload-short-url";
 import escapeRegExp from "discourse/lib/escape-regexp";
 import { displayErrorForUpload } from "discourse/lib/uploads";
 import UppyComposerUpload from "discourse/lib/uppy/composer-upload";
@@ -21,6 +22,21 @@ function placeholderPattern(file, label) {
   return new RegExp(
     `\\[(?:${line("uploading_filename", uploading)}|` +
       `${line("processing_filename", processing)})\\]\\(\\)`,
+    "g"
+  );
+}
+
+// The rich editor's own words for a picture that failed.
+const UPLOAD_FAILED = "[Upload failed]";
+
+// All that the rich editor's text has of a picture that it is still reading. It
+// writes backslashes into words like these of the critic's own.
+const UNREAD = /\[image\](?!\()/g;
+
+function picturePattern(address) {
+  const title = '"(?:\\\\"|[^"])*"';
+  return new RegExp(
+    `!\\[(?:\\\\.|[^\\[\\]\\\\])*\\]\\(${escapeRegExp(address)}(?: ${title})?\\)`,
     "g"
   );
 }
@@ -71,10 +87,13 @@ export default class WorkspaceUploads extends UppyComposerUpload {
   // Discourse's TextManipulation of the writing box on screen.
   box = null;
 
-  #textOnScreen;
+  #texts;
   #added = new Map();
-  #fromPastedPage = new Set();
-  #isReading = false;
+  // The pictures out of pasted pages by name. Each has an address of its own in
+  // the text while it uploads. Its upload is null when it failed.
+  #pictures = new Map();
+  #hasUnread = false;
+  #reading = 0;
   #waiting = [];
   #hasFailed = false;
 
@@ -92,11 +111,10 @@ export default class WorkspaceUploads extends UppyComposerUpload {
 
   /**
    * @param {object} workspace This is torn down with it.
-   * @param {() => { value: string, isOnScreen: boolean }} textOnScreen Gives the
-   *   text being written. That can be read and changed also when another one has
-   *   taken its place on screen.
+   * @param {() => { value: string, isOnScreen: boolean }[]} texts Gives all texts
+   *   of the critique. Each can be read and changed also when it isn't on screen.
    */
-  constructor(workspace, textOnScreen) {
+  constructor(workspace, texts) {
     super(workspace, {
       composerEventPrefix: EVENTS,
       composerModel: { privateMessage: false },
@@ -105,16 +123,41 @@ export default class WorkspaceUploads extends UppyComposerUpload {
       uploadHandlers: [],
       fileUploadElementId: "npn-critique-reply-upload-input",
     });
-    this.#textOnScreen = textOnScreen;
+    this.#texts = texts;
     if (this.siteSettings.composer_media_optimization_image_enabled) {
       this.uploadPreProcessors.push(this.#mediaOptimization);
     }
   }
 
   get isUploading() {
+    return this.#isBusy || this.#unreadTexts.length > 0;
+  }
+
+  get #isBusy() {
     return (
-      this.#isReading || !!this.uppyWrapper.uppyInstance?.getFiles().length
+      this.#reading > 0 || !!this.uppyWrapper.uppyInstance?.getFiles().length
     );
+  }
+
+  get #onTheirWay() {
+    return [...this.#pictures.values()].filter(
+      ({ upload }) => upload === undefined
+    );
+  }
+
+  // Whether the rich editor on screen has pictures that it is still reading.
+  get #isReadingPage() {
+    let isReading = false;
+    this.box?.view?.state.doc.descendants(({ attrs }) => {
+      isReading ||= !!attrs.src?.startsWith("data:");
+    });
+    return isReading;
+  }
+
+  get #unreadTexts() {
+    return this.#hasUnread
+      ? this.#texts().filter(({ value }) => value?.match(UNREAD))
+      : [];
   }
 
   setup(element) {
@@ -136,6 +179,7 @@ export default class WorkspaceUploads extends UppyComposerUpload {
       this.appEvents.off("composer:add-files", this, "addFromPastedPage");
       this.appEvents.off(`${EVENTS}:upload-success`, this, "onArrived");
       this.appEvents.off(`${EVENTS}:upload-error`, this, "onFailed");
+      this.#pictures.clear();
     }
     super.teardown();
   }
@@ -145,6 +189,7 @@ export default class WorkspaceUploads extends UppyComposerUpload {
   finish() {
     return new Promise((resolve) => {
       this.#waiting.push(resolve);
+      this.#hasFailed ||= this.giveUpUnread();
       this.#settle();
     });
   }
@@ -160,9 +205,11 @@ export default class WorkspaceUploads extends UppyComposerUpload {
     if (!this.isUploading || !text) {
       return text;
     }
-    const rest = text.replace(placeholderPattern(), "");
-    // The rich editor's word for a picture out of a pasted page.
-    return this.#fromPastedPage.size ? rest.replaceAll("[image]", "") : rest;
+    const rest = this.#onTheirWay.reduce(
+      (kept, { address }) => kept.replace(picturePattern(address), ""),
+      text.replace(placeholderPattern(), "")
+    );
+    return this.#hasUnread ? rest.replace(UNREAD, "") : rest;
   }
 
   // The × on a photograph that uploads, or the photograph was deleted.
@@ -172,21 +219,50 @@ export default class WorkspaceUploads extends UppyComposerUpload {
     }
   }
 
+  // Call this with each change that the rich editor makes to a text.
+  onRichText(text) {
+    if (text.includes("](blob:")) {
+      this.addFromRichEditor();
+    }
+    if (text.includes("](upload://image-")) {
+      this.putPictures();
+    }
+    this.#hasUnread = !!text.match(UNREAD) && this.#isReadingPage;
+  }
+
+  // Call this before another text takes the place of the one on screen. A picture
+  // that the rich editor hasn't read by then never arrives, and nobody could tell
+  // which one belongs to these words.
+  giveUpUnread() {
+    const texts = this.#unreadTexts;
+    for (const text of texts) {
+      text.value = text.value.replace(UNREAD, UPLOAD_FAILED);
+    }
+    if (texts.length) {
+      displayErrorForUpload({}, this.siteSettings, "image");
+    }
+    return texts.length > 0;
+  }
+
   // The rich editor sends the pictures of a pasted page to the normal reply box
   // to be uploaded. When nothing takes them, it writes "image" in their place.
   async addFromPastedPage(files, options) {
     if (!options?.skipPlaceholder) {
       return;
     }
-    const names = [files].flat().map((file) => file.name);
-    names.forEach((name) => this.#fromPastedPage.add(name));
-    await this._addFiles(files, options);
-
-    // Discourse has said why it refused the others.
-    const taken = this.uppyWrapper.uppyInstance?.getFiles() ?? [];
-    names
-      .filter((name) => !taken.some((file) => file.name === name))
-      .forEach((name) => this.#answerPastedPage("upload-error", name));
+    const held = [files].flat().filter((file) => this.#holdPlace(file));
+    if (!held.length) {
+      return;
+    }
+    this.#reading += 1;
+    try {
+      await this._addFiles(held, options);
+    } catch {
+      displayErrorForUpload({}, this.siteSettings, "image");
+    } finally {
+      this.#reading -= 1;
+      this.#settle();
+    }
   }
 
   // Safari's engine can put a pasted picture into the rich editor by itself,
@@ -198,7 +274,11 @@ export default class WorkspaceUploads extends UppyComposerUpload {
     const view = this.box?.view;
     const pictures = [];
     view?.state.doc.descendants(({ attrs, nodeSize }, pos) => {
-      if (attrs.src?.startsWith("blob:") && !attrs.placeholder) {
+      if (
+        attrs.src?.startsWith("blob:") &&
+        !attrs.placeholder &&
+        !attrs.originalSrc
+      ) {
         pictures.unshift({ src: attrs.src, from: pos, to: pos + nodeSize });
       }
     });
@@ -209,7 +289,7 @@ export default class WorkspaceUploads extends UppyComposerUpload {
     pictures.forEach(({ from, to }) => change.delete(from, to));
     view.dispatch(change);
 
-    this.#isReading = true;
+    this.#reading += 1;
     try {
       const blobs = await Promise.all(
         pictures.reverse().map(async ({ src }) => (await fetch(src)).blob())
@@ -223,18 +303,36 @@ export default class WorkspaceUploads extends UppyComposerUpload {
       this.#hasFailed = true;
       displayErrorForUpload({}, this.siteSettings, "image");
     } finally {
-      this.#isReading = false;
+      this.#reading -= 1;
       this.#settle();
     }
   }
 
   onArrived(name, upload) {
-    this.#answerPastedPage("upload-success", name, upload);
+    this.#endPicture(name, upload);
   }
 
   onFailed({ name }) {
     this.#hasFailed = true;
-    this.#answerPastedPage("upload-error", name);
+    this.#endPicture(name, null);
+  }
+
+  // Puts what became of a picture wherever its address is. Undo can bring that
+  // back later, so this is also called when an address is in the text again.
+  putPictures() {
+    for (const { address, upload } of this.#pictures.values()) {
+      if (upload === undefined) {
+        continue;
+      }
+      this.#putOnScreen(address, upload);
+      for (const text of this.#texts()) {
+        if (text.value?.includes(address)) {
+          text.value = upload
+            ? text.value.replaceAll(address, upload.short_url)
+            : text.value.replace(picturePattern(address), UPLOAD_FAILED);
+        }
+      }
+    }
   }
 
   #giveUp(files) {
@@ -248,14 +346,74 @@ export default class WorkspaceUploads extends UppyComposerUpload {
     }
   }
 
-  #answerPastedPage(event, name, upload) {
-    if (this.#fromPastedPage.delete(name)) {
-      this.appEvents.trigger(`composer:${event}`, name, upload);
+  // The rich editor forgets which picture belongs where when another text comes
+  // on screen, and after 30 seconds. So it gets an answer right away, with an
+  // address that stays in the text until the picture is there.
+  #holdPlace(file) {
+    // The critic may have left its text or deleted it.
+    if (!this.#isReadingPage) {
+      return false;
+    }
+    const { view } = this.box;
+    const url = URL.createObjectURL(file);
+    // No upload has a hyphen in its address.
+    const address = `upload://image-${url.split("/").pop()}`;
+    const preview = { url, short_url: address };
+    cacheShortUploadUrl(address, preview);
+    this.#pictures.set(file.name, { address });
+    const { dispatch } = view;
+    view.dispatch = (change) => dispatch(this.#withoutUndo(change));
+    try {
+      this.appEvents.trigger("composer:upload-success", file.name, preview);
+    } finally {
+      view.dispatch = dispatch;
+    }
+    return true;
+  }
+
+  #endPicture(name, upload) {
+    const picture = this.#pictures.get(name);
+    if (picture) {
+      picture.upload = upload;
+      this.putPictures();
+    }
+  }
+
+  // Undo would bring back the picture as the page had it, and then it would
+  // upload again. The editor keeps a change to itself that isn't for undo, but
+  // not one that follows from it.
+  #withoutUndo(change) {
+    const quiet = this.box.view.state.tr.setMeta("addToHistory", false);
+    return change.setMeta("appendedTransaction", quiet);
+  }
+
+  // The rich editor would lose the critic's cursor if only the text changed.
+  #putOnScreen(address, upload) {
+    const view = this.box?.view;
+    if (!view) {
+      return;
+    }
+    const { doc, schema, tr: change } = view.state;
+    doc.descendants(({ attrs, nodeSize }, pos) => {
+      if (attrs.originalSrc !== address) {
+        return;
+      }
+      const start = change.mapping.map(pos);
+      if (upload) {
+        const { url: src, short_url: originalSrc } = upload;
+        change.setNodeMarkup(start, null, { ...attrs, src, originalSrc });
+      } else {
+        const words = schema.text(UPLOAD_FAILED);
+        change.replaceWith(start, start + nodeSize, words);
+      }
+    });
+    if (change.docChanged) {
+      view.dispatch(this.#withoutUndo(change));
     }
   }
 
   #settle(hasEnded = true) {
-    if (this.isUploading || !hasEnded) {
+    if (this.#isBusy || !hasEnded) {
       return;
     }
     // Discourse gives up all of them when there are too many at once.
@@ -263,6 +421,11 @@ export default class WorkspaceUploads extends UppyComposerUpload {
       this.#hasFailed = true;
       this.#replace(file, "");
     }
+    for (const picture of this.#onTheirWay) {
+      this.#hasFailed = true;
+      picture.upload = null;
+    }
+    this.putPictures();
     const hasArrived = !this.#hasFailed;
     this.#hasFailed = false;
     this.#waiting.splice(0).forEach((resolve) => resolve(hasArrived));
@@ -276,7 +439,8 @@ export default class WorkspaceUploads extends UppyComposerUpload {
       names.unshift(`${file.name}(${names.length})`);
     }
     const [label, previous] = names;
-    this.#added.set(file.id, { file, box, text: this.#textOnScreen(), label });
+    const text = this.#texts().find(({ isOnScreen }) => isOnScreen);
+    this.#added.set(file.id, { file, box, text, label });
 
     if (box && "textarea" in box) {
       // The plain box takes the number for a second file of that name from the
@@ -323,7 +487,8 @@ export default class WorkspaceUploads extends UppyComposerUpload {
       }
     }
 
-    const address = markdown.match(/\(([^\s)]+)/)?.[1];
+    // The name comes first, and may have brackets of its own.
+    const address = markdown.match(/\]\(([^\s)]+)/)?.[1];
     const hasArrived = address && text.value.includes(address);
     if (hasArrived && isShown) {
       return;
