@@ -5403,9 +5403,13 @@ export default class NpnCritiqueReplyModal extends Component {
     // the math would produce a garbage cap. The next observer tick (after
     // layout settles) recomputes cleanly.
     const imageBottomToFirstRowBottom = firstRowRect.bottom - imgRect.bottom;
+    // A photograph that is still loading has a place but no size yet. It gets
+    // its cap now. Shrinking it once the observer has seen it grow makes the
+    // browser report a "ResizeObserver loop".
+    const isLoading = !img.complete && paneRect.height > 0;
     if (
       firstRowRect.height <= 0 ||
-      imgRect.height <= 0 ||
+      (imgRect.height <= 0 && !isLoading) ||
       imageBottomToFirstRowBottom <= 0 ||
       aboveImage < 0
     ) {

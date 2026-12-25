@@ -46,6 +46,37 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css("#reply-control.open .d-editor-input")
   end
 
+  # The photograph has its final size as soon as it is there. Making it smaller
+  # after that is a "ResizeObserver loop" to the browser.
+  it "makes no error when the photograph arrives" do
+    large = Fabricate(:image_upload, user: photographer, width: 1200, height: 900, color: "teal")
+    topic.upsert_custom_fields("npn_original_primary_image_upload_id" => large.id)
+    SiteSetting.npn_critique_reply_visual_notes_enabled = true
+    sign_in(Fabricate(:admin))
+    photograph = ".npn-critique-reply-modal .npn-critique-image-reference__img"
+
+    resize_window(width: 1280, height: 700) do
+      visit topic.url
+      page.execute_script(<<~JS)
+        window.browserErrors = [];
+        window.addEventListener("error", ({ message }) => window.browserErrors.push(message));
+      JS
+      PageObjects::CDP
+        .new
+        .with_paused_request(/#{Regexp.escape(large.url)}/) do |request|
+          find(".npn-critique-reply-invitation-panel__start").click
+          request.wait
+          expect(page).to have_css(".npn-critique-reply-modal__visual-notes-toolbar")
+        end
+      try_until_success do
+        expect(find(photograph).evaluate_script("this.naturalHeight")).to eq(900)
+      end
+      # Without its cap it would be as wide as its column.
+      expect(find(photograph).evaluate_script("this.clientHeight")).to be_between(200, 400)
+      expect(page.evaluate_script("window.browserErrors")).to eq([])
+    end
+  end
+
   context "with a photograph on the clipboard" do
     let(:cdp) { PageObjects::CDP.new }
     let(:editor) { ".npn-critique-reply-modal .d-editor-input" }
