@@ -770,6 +770,22 @@ module("Integration | Component | npn critique | photograph", function (hooks) {
       assert.strictEqual(this.uploads.size, 0);
     });
 
+    test("a picture on its way that the critic gave words with brackets", async function (assert) {
+      await this.openRich();
+      await this.pasteSlowPage("reeds");
+      await click(`${WORKSPACE}__format-toggle`);
+      await click(`${WORKSPACE} .composer-toggle-switch`);
+      await waitFor(TEXT);
+      const text = find(TEXT).value.replace("![image]", "![reeds [left]]");
+      await fillIn(TEXT, text);
+      await click(`${WORKSPACE}__cancel`);
+      assert.false(this.drafts.at(-1).overall_critique_text.includes("!["));
+      await click(NO);
+      await this.refuse("reeds");
+      await click(OK);
+      assert.true(find(TEXT).value.endsWith("reeds: [Upload failed]"));
+    });
+
     test("the draft has no trace of a picture on its way", async function (assert) {
       await this.openRich();
       await this.pasteSlowPage("reeds");

@@ -36,7 +36,8 @@ const UNREAD = /\[image\](?!\()/g;
 function picturePattern(address) {
   const title = '"(?:\\\\"|[^"])*"';
   return new RegExp(
-    `!\\[(?:\\\\.|[^\\[\\]\\\\])*\\]\\(${escapeRegExp(address)}(?: ${title})?\\)`,
+    `!\\[(?:\\\\.|\\[[^\\[\\]]*\\]|[^\\[\\]\\\\])*\\]` +
+      `\\(${escapeRegExp(address)}(?: ${title})?\\)`,
     "g"
   );
 }
