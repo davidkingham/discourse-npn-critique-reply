@@ -46,6 +46,95 @@ describe "NPN critique reply | the critique workspace opens" do
     expect(page).to have_css("#reply-control.open .d-editor-input")
   end
 
+  context "with a photograph on the clipboard" do
+    let(:cdp) { PageObjects::CDP.new }
+    let(:editor) { ".npn-critique-reply-modal .d-editor-input" }
+
+    def open_and_paste(mode)
+      critic.user_option.update!(composition_mode: UserOption.composition_mode_types[mode])
+      visit topic.url
+      find(".npn-critique-reply-invitation-panel__start").click
+      find(editor).click
+      page.send_keys("Like this.")
+      cdp.allow_clipboard
+      cdp.copy_test_image
+      cdp.paste
+    end
+
+    def expect_photograph_in_critique
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+      critique = topic.posts.last
+      expect(critique.raw).to match(
+        %r{\ALike this\.\s+!\[image\|\d+x\d+\]\(upload://\w+\.png\)\s*\z},
+      )
+      expect(page).to have_css("#post_2 .cooked img[src*='#{critique.uploads.sole.sha1}']")
+    end
+
+    it "takes it in the rich editor, and has it back in the draft" do
+      open_and_paste(:rich)
+      expect(page).to have_css("#{editor} img[src*='/uploads/']")
+      find(".npn-critique-reply-modal__cancel").click
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+
+      find(".npn-critique-reply-invitation-panel__start").click
+      expect(page).to have_css("#{editor} img[src*='/uploads/']")
+      expect_photograph_in_critique
+    end
+
+    it "takes it in the plain editor" do
+      open_and_paste(:markdown)
+      expect(page).to have_field(with: %r{!\[image\|\d+x\d+\]\(upload://})
+      expect_photograph_in_critique
+    end
+
+    # Safari's engine can do this. Then the page never sees a file.
+    context "when the browser puts the picture into the rich editor by itself" do
+      def open_and_insert(address)
+        critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:rich])
+        visit topic.url
+        find(".npn-critique-reply-invitation-panel__start").click
+        find(editor).click
+        page.send_keys("Like this.")
+        page.execute_script(<<~JS)
+          const canvas = Object.assign(document.createElement("canvas"), { width: 60, height: 40 });
+          canvas.toBlob((blob) => {
+            const src = #{address};
+            document.execCommand("insertHTML", false, `<img src="${src}">`);
+          });
+        JS
+      end
+
+      it "uploads it" do
+        open_and_insert("URL.createObjectURL(blob)")
+        expect(page).to have_css("#{editor} img[src*='/uploads/']")
+        expect_photograph_in_critique
+      end
+
+      it "takes it out when it can't be read" do
+        open_and_insert("`blob:${location.origin}/gone`")
+        find(".dialog-body", text: "there was an error uploading")
+        find(".dialog-footer .btn-primary").click
+        expect(page).to have_no_css("#{editor} img:not(.ProseMirror-separator)")
+        find(".npn-critique-reply-modal__post").click
+        expect(page).to have_no_css(".npn-critique-reply-modal")
+        expect(topic.posts.last.raw).to eq("Like this.")
+      end
+    end
+
+    it "waits with the critique until it is uploaded" do
+      cdp.with_paused_request(%r{/uploads\.json}) do |pasted|
+        open_and_paste(:rich)
+        pasted.wait
+        find(".npn-critique-reply-modal__post").click
+        expect(page).to have_css("[role=status]", text: "Uploading your photograph")
+        expect(topic.posts.count).to eq(1)
+      end
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+      expect(topic.posts.last.raw).to match(/\ALike this\.\s+!\[image/)
+    end
+  end
+
   # Discourse loads the code of its rich editor on demand.
   context "when the rich editor's code is lost" do
     let(:start) { ".npn-critique-reply-invitation-panel__start" }

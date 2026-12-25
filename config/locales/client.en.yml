@@ -503,6 +503,13 @@ en:
           retry: "Try again"
           remove_kept: "Remove"
 
+        # A photograph that was pasted or dropped into the writing box.
+        # Post Critique waits for its upload, and doesn't go out when it
+        # failed. The photograph is no longer in the text then.
+        photograph:
+          uploading: "Uploading your photograph…"
+          held_back: "Your critique hasn't been posted, because a photograph couldn't be uploaded. Please add it again, or post without it."
+
         # Large-image view toggle. Appears once a processing example
         # has been uploaded so the critic can choose which image to
         # see at full size. Annotations stay anchored to the

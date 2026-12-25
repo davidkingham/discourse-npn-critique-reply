@@ -72,6 +72,7 @@ import {
   wasRefused,
 } from "../../lib/npn-critique-reply-api";
 import { richEditorLoads } from "../../lib/npn-critique-reply-rich-editor";
+import WorkspaceUploads from "../../lib/npn-critique-reply-uploads";
 import { rememberSavedDraft } from "../../lib/npn-critique-reply-eligibility";
 import PostKeys from "../../lib/npn-critique-reply-post-keys";
 import {
@@ -368,6 +369,9 @@ export default class NpnCritiqueReplyModal extends Component {
   // through `#textManipulation` and skip the textarea-only `.value` /
   // synthetic-`input` plumbing. Stays false on the legacy textarea path.
   #usingDEditor = false;
+
+  // Uploads what is pasted or dropped into the writing box.
+  _uploads = new WorkspaceUploads(this, () => this._textOnScreen());
 
   // Inline Insert-link form state. The form lives INSIDE this modal
   // (it replaces the toolbar row when open) instead of opening a
@@ -1301,6 +1305,7 @@ export default class NpnCritiqueReplyModal extends Component {
         textarea: element,
         eventPrefix: "npn-critique-reply",
       });
+      this._uploads.box = this.#textManipulation;
       if (this.siteSettings.enable_mentions) {
         const handler = new TextareaAutocompleteHandler(element);
         dAutocomplete.setupAutocomplete(
@@ -1327,6 +1332,11 @@ export default class NpnCritiqueReplyModal extends Component {
     }
   }
 
+  @action
+  setupUploads(element) {
+    this._uploads.setup(element);
+  }
+
   // DEditor (rich-editor experiment) counterpart to setupTextarea.
   // `@onSetup` hands us the unified TextManipulation for the CURRENT
   // sub-mode (WYSIWYG or Markdown) and is re-invoked whenever the user
@@ -1344,6 +1354,7 @@ export default class NpnCritiqueReplyModal extends Component {
       textManipulation.eventPrefix = null;
     }
     this.#textManipulation = textManipulation;
+    this._uploads.box = textManipulation;
     this.#usingDEditor = true;
 
     // Resume-from-dock asks us to land focus in the writing field;
@@ -1366,6 +1377,7 @@ export default class NpnCritiqueReplyModal extends Component {
       // toggle replaces it with a fresh one before tearing down the old).
       if (this.#textManipulation === textManipulation) {
         this.#textManipulation = null;
+        this._uploads.box = null;
       }
     };
   }
@@ -1390,12 +1402,19 @@ export default class NpnCritiqueReplyModal extends Component {
   @action
   onOverallCritiqueChange(event) {
     this.overallCritiqueText = event?.target?.value ?? "";
-    this.clearValidationOnInput();
+    this.#onRichEditorChange(this.overallCritiqueText);
   }
 
   @action
   onImageNotesChange(event) {
     this._activeImageNotes = event?.target?.value ?? "";
+    this.#onRichEditorChange(this._activeImageNotes);
+  }
+
+  #onRichEditorChange(text) {
+    if (text.includes("](blob:")) {
+      this._uploads.addFromRichEditor();
+    }
     this.clearValidationOnInput();
   }
 
@@ -2947,6 +2966,35 @@ export default class NpnCritiqueReplyModal extends Component {
     return this.siteSettings.npn_critique_reply_fontawesome_pro_light_icons
       ? "fal-"
       : "";
+  }
+
+  // The text being written, for an upload that arrives when another one may
+  // be on screen.
+  _textOnScreen() {
+    const modal = this;
+    const index = this.writingContextIsImage ? this._selectedImageIndex : null;
+    return {
+      get isOnScreen() {
+        return modal.writingContextIsImage
+          ? index === modal._selectedImageIndex
+          : index === null;
+      },
+      get value() {
+        return index === null
+          ? modal.overallCritiqueText
+          : modal._imageNotesForIndex(index);
+      },
+      set value(text) {
+        if (index === null) {
+          modal.overallCritiqueText = text;
+        } else if (index === modal._selectedImageIndex) {
+          modal._activeImageNotes = text;
+        } else {
+          modal._imageNotesByImageIndex.set(index, text);
+        }
+        modal._autosaver?.schedule?.();
+      },
+    };
   }
 
   // Notes text for a given image index — the active image reads the
@@ -4503,13 +4551,14 @@ export default class NpnCritiqueReplyModal extends Component {
     return this._savedWork !== null && this._workSnapshot() !== this._savedWork;
   }
 
-  // Whether closing now throws something away: a take that isn't attached
-  // yet, or work that is neither in the post nor in the server draft.
+  // Whether closing now throws something away: a take or a photograph that
+  // isn't attached yet, or work that is neither in the post nor in the server
+  // draft.
   get wouldLoseWork() {
     if (this._leaving) {
       return false;
     }
-    if (this._voiceBusy || this.keptExample) {
+    if (this._voiceBusy || this.keptExample || this._uploads.isUploading) {
       return true;
     }
     if (this.draftsEnabled && !this.hasMeaningfulDraftContent) {
@@ -4542,7 +4591,8 @@ export default class NpnCritiqueReplyModal extends Component {
         return false;
       }
       if (this.wouldLoseWork) {
-        const draftFailed = this.draftsEnabled && !this._voiceBusy;
+        const draftFailed =
+          this.draftsEnabled && !this._voiceBusy && !this._uploads.isUploading;
         const discard = await this._ask({
           message: i18n("post.cancel_composer.confirm_edit"),
           confirmButtonLabel: "post.cancel_composer.discard_edit",
@@ -4763,9 +4813,10 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.isPosting) {
       return;
     }
-    // The save below keeps everything but a take.
+    // The save below keeps everything but a take, and a photograph that is
+    // still on its way.
     if (
-      (this._voiceBusy || !this.draftsEnabled) &&
+      (this._voiceBusy || this._uploads.isUploading || !this.draftsEnabled) &&
       this.wouldLoseWork &&
       !(await this.confirmLeave())
     ) {
@@ -6089,6 +6140,27 @@ export default class NpnCritiqueReplyModal extends Component {
     return uploaded;
   }
 
+  // Posting while a photograph in the text uploads waits for it. Resolves false
+  // when it didn't make it. Discourse has said why, and the photograph is no
+  // longer in the text, so the next press posts without it.
+  async _finishPhotographs() {
+    if (!this._uploads.isUploading) {
+      return true;
+    }
+    this.errorMessage = null;
+    this.statusMessage = i18n("npn_critique_reply.modal.photograph.uploading");
+    const arrived = await this._uploads.finish();
+    if (!this._destroyed) {
+      this.statusMessage = null;
+      if (!arrived) {
+        this.errorMessage = i18n(
+          "npn_critique_reply.modal.photograph.held_back"
+        );
+      }
+    }
+    return arrived;
+  }
+
   @action
   removeProcessingExample() {
     if (this.processingExampleUploading || this.isPosting) {
@@ -6720,7 +6792,7 @@ export default class NpnCritiqueReplyModal extends Component {
     const out = {};
     for (const [idx, text] of this._imageNotesByImageIndex) {
       if (typeof text === "string" && text.trim().length > 0) {
-        out[String(idx)] = text;
+        out[String(idx)] = this._uploads.withoutPlaceholders(text);
       }
     }
     return out;
@@ -9322,6 +9394,17 @@ export default class NpnCritiqueReplyModal extends Component {
     if (this.isPosting || this.previewMode) {
       return;
     }
+    if (this._uploads.isUploading) {
+      this.previewBuilding = true;
+      const arrived = await this._uploads.finish();
+      if (this._destroyed) {
+        return;
+      }
+      this.previewBuilding = false;
+      if (!arrived || this.isPosting) {
+        return;
+      }
+    }
     if (!this.canPreview) {
       this.validationMessage = i18n(
         "npn_critique_reply.modal.validation_empty"
@@ -9599,11 +9682,12 @@ export default class NpnCritiqueReplyModal extends Component {
     await this._discarding;
     const finishedTake = await this._finishVoiceNote();
     const finishedExample = finishedTake && (await this._finishExample());
+    const finished = finishedExample && (await this._finishPhotographs());
     if (this._destroyed || this._leaving) {
       return;
     }
     this.isPosting = false;
-    if (!finishedExample) {
+    if (!finished) {
       this._bringMessageIntoView();
       return;
     }
@@ -9883,6 +9967,7 @@ export default class NpnCritiqueReplyModal extends Component {
   get _isMidway() {
     return (
       this._voiceBusy ||
+      this._uploads.isUploading ||
       this.processingExampleUploading ||
       !!this.keptExample ||
       [
@@ -10240,7 +10325,7 @@ export default class NpnCritiqueReplyModal extends Component {
 
   async _doEditInComposer({ skipVisualNotes }) {
     const hasVisual = !skipVisualNotes && this.hasAnyImageAnnotations;
-    if (!this.hasUnsavedText && !hasVisual) {
+    if (!this.hasUnsavedText && !hasVisual && !this._uploads.isUploading) {
       this._launchComposer({ replyText: null });
       return;
     }
@@ -10255,6 +10340,9 @@ export default class NpnCritiqueReplyModal extends Component {
     this.statusMessage = null;
 
     try {
+      if (!(await this._finishPhotographs()) || this._destroyed) {
+        return;
+      }
       // Edit-in-Composer only needs the raw markdown — the structured
       // visual-notes metadata isn't persisted for this flow because
       // the plugin does not create the final reply post (the native
@@ -10792,6 +10880,9 @@ export default class NpnCritiqueReplyModal extends Component {
       }
     }
 
+    const overallText = this._uploads.withoutPlaceholders(
+      this.overallCritiqueText ?? ""
+    );
     const payload = {
       schema_version: 2,
       selected_image_version_key: this.selectedVersionKey ?? null,
@@ -10804,8 +10895,8 @@ export default class NpnCritiqueReplyModal extends Component {
       // (mirrors overall) so a stale v1 client reading this draft isn't
       // left with an empty textarea; the server also maps it into
       // overall on restore when overall is absent.
-      critique_text: this.overallCritiqueText ?? "",
-      overall_critique_text: this.overallCritiqueText ?? "",
+      critique_text: overallText,
+      overall_critique_text: overallText,
       // Per-image notes map: { "0": "...", "1": "..." }. Mirrors
       // annotations_by_image. Active image's notes were just snapshotted
       // into the map above; blank entries are dropped server-side.
@@ -11048,16 +11139,31 @@ export default class NpnCritiqueReplyModal extends Component {
     //   the start, then the critique text. Same logic — strip the
     //   leading heading + image, prose at the tail survives.
     //
-    // Approach: strip image-markdown lines, strip heading lines
-    // (English "Visual notes" / "Processing Example" prefixes
-    // ending with ":"), then collapse blank-line runs. What
-    // remains is the critic's prose in original order.
+    // Approach: strip the lines of the workspace's own images, known
+    // by their description, and of the voice note, which is restored
+    // on its own. Strip heading lines (English "Visual notes" /
+    // "Processing example" prefixes ending with ":"), then collapse
+    // blank-line runs. What remains is the critic's prose in original
+    // order, with the photographs they put into it.
     const lines = raw.split("\n");
     const out = [];
-    const imageLineRe = /^!\[[^\]]*\]\(upload:\/\/[^\s)]+\)\s*$/;
-    const headingPrefixRe = /^(Visual notes|Processing Example)\b.*:\s*$/;
+    const ownImages = [
+      i18n("npn_critique_reply.modal.visual_notes_alt"),
+      i18n("npn_critique_reply.modal.processing_example.image_alt"),
+    ];
+    const stored = voiceNoteFromPayload(this.editingPost.npn_voice_note);
+    const voiceNote = raw.includes(stored?.shortUrl)
+      ? stored
+      : parseVoiceNoteFromRaw(raw);
+    const uploadLineRe = /^!\[([^\]|]*)[^\]]*\]\((upload:\/\/[^\s)]+)\)\s*$/;
+    const headingPrefixRe =
+      /^(Visual notes\b|Processing Example\b|Processing example based on\b).*:\s*$/;
     for (const line of lines) {
-      if (imageLineRe.test(line)) {
+      const [, description, address] = line.match(uploadLineRe) ?? [];
+      if (
+        ownImages.includes(description) ||
+        (address && address === voiceNote?.shortUrl)
+      ) {
         continue;
       }
       if (headingPrefixRe.test(line.trim())) {
@@ -11663,6 +11769,7 @@ export default class NpnCritiqueReplyModal extends Component {
     // What comes next is another critique.
     this._posted = null;
     this._postKeys = new PostKeys();
+    this._uploads.cancelAll();
     // Both writing contexts reset to a clean start.
     this.overallCritiqueText = "";
     this._activeImageNotes = "";
@@ -13639,7 +13746,17 @@ export default class NpnCritiqueReplyModal extends Component {
                 Photographer's Request folded in just under the context
                 switcher; Photographer's Notes / Questions to Consider
                 remain below as separate reference sections. }}
-            <section class="npn-critique-reply-modal__textarea-section">
+            <section
+              class="npn-critique-reply-modal__textarea-section"
+              {{didInsert this.setupUploads}}
+            >
+              {{! Discourse's uploader needs one, also without a button for it. }}
+              <input
+                id="npn-critique-reply-upload-input"
+                type="file"
+                multiple
+                hidden
+              />
               {{! Photographer's Request — a compact row at the TOP of the
                   writing panel (above the context switcher + editor), not a
                   standalone bordered card. Stays visible in both the

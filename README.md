@@ -54,6 +54,11 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   it's lost on the way, or silent for ten seconds, the workspace opens with
   Discourse's plain Markdown box and a line that says so. The member's own choice
   of editor doesn't change, and the rich editor is back after a reload.
+- **Photographs in the text**: a photograph that is pasted into the text, or
+  dropped on it, goes through Discourse's own uploader, with the same site
+  settings, limits and messages as in the reply box (`WorkspaceUploads`). Post
+  and preview wait for it. If it can't be uploaded, the member is told and
+  the critique waits for another press. A draft never holds a half-uploaded one.
 - **Unfinished critiques**: while a member has a saved draft, one line on Home
   leads back into the one saved last, with one press. All of them are on the
   member's Drafts page, above Discourse's own, with the day each one is kept
