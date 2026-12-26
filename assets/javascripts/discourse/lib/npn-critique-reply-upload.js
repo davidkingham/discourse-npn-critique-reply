@@ -18,7 +18,12 @@ import { openImpatiently } from "./npn-critique-reply-silence";
  */
 export async function uploadFile(file, filename) {
   const formData = new FormData();
-  formData.append("file", file, filename);
+  // Safari can send a request with nothing in it when that holds a file from the
+  // device, mostly on an iPhone or iPad, from an update of 26.5 until 27.3. A
+  // slice of the whole file has no part in the check that goes wrong, and costs
+  // no memory. Discourse's own uploads are slices too.
+  // See https://bugs.webkit.org/show_bug.cgi?id=319985.
+  formData.append("file", file.slice(0, file.size, file.type), filename);
   formData.append("upload_type", "composer");
   formData.append("synchronous", "true");
 
