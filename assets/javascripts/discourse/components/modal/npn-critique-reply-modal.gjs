@@ -6109,14 +6109,17 @@ export default class NpnCritiqueReplyModal extends Component {
       if (isDropped()) {
         return false;
       }
-      // The forum would refuse the same file again.
-      if (!wasRefused(e?.cause)) {
+      // The forum would refuse the same file again, and says why.
+      const refused = wasRefused(e?.cause);
+      if (!refused) {
         this.keptExample = example;
       }
       const stage = e?.stage ?? "upload";
       this.processingExampleError = {
         stage,
-        message: this._processingExampleErrorMessage(stage),
+        message:
+          (refused && this._extractCauseMessage(e.cause)) ||
+          this._processingExampleErrorMessage(stage),
       };
       this._recordError("processing_example_upload", e, { stage }, "warn");
       return false;

@@ -306,6 +306,7 @@ module("Integration | Component | npn critique | posting", function (hooks) {
     assert.dom(STATUS).doesNotExist();
     assert.deepEqual(this.saved, []);
     assert.dom(TEXT).isEnabled().hasValue("The reeds glow.");
+    assert.dom(EXAMPLE_ERROR).hasText("Too large.", "the forum says why");
     assert.dom(EXAMPLE_RETRY).doesNotExist("it would be refused again");
 
     await click(POST);
