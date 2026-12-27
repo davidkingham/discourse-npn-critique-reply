@@ -194,12 +194,11 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
 // The strip below takes most of a reply box at its usual 255px, and left less
 // than one line to write in. So a box with the strip opens taller by the strip.
 // The variable is core's hook for the usual height. Someone who has dragged the
-// box to a height of their own keeps that.
-html.npn-composer-request-open:not(.mobile-view) {
-  --reply-composer-height: min(
-    255px + 6rem,
-    100vh - var(--header-offset, 4em)
-  );
+// box to a height of their own keeps that. A photographer who answers several
+// critics gets the same, for a line under each name.
+html.npn-composer-request-open:not(.mobile-view),
+html.npn-composer-answers-critics:not(.mobile-view) {
+  --reply-composer-height: min(255px + 6rem, 100vh - var(--header-offset, 4em));
 }
 
 // What the photographer asked for, at the top of the native reply
@@ -302,6 +301,41 @@ html.npn-composer-request-open:not(.mobile-view) {
 
   .btn + .btn {
     margin-left: 0.5em;
+  }
+}
+
+// Core lays a notice over the writing area and allows it half the box. On a
+// usual reply box that hid the line someone was writing on, and cut off the
+// notice's own buttons. These two stand on top of the box instead, over the
+// topic. Where there is too little room above it (a low window, a box dragged
+// tall, an on-screen keyboard), they come down over the box as far as needed.
+// Full screen has the room, so there core's place is fine.
+#reply-control:not(.fullscreen) .composer-popup {
+  &.npn-combine-replies-message,
+  &.npn-mention-layout-message {
+    --npn-notice-room: 14.5rem;
+    // From the site header down to the end of what can be seen.
+    --npn-screen: calc(
+      var(--composer-vh, 1dvh) * 100 - var(--header-offset, 4em)
+    );
+    bottom: min(100% + 0.5rem, var(--npn-screen) - var(--npn-notice-room));
+    right: 1rem;
+    width: min(38rem, 100% - 2rem);
+    max-height: max(
+      var(--npn-notice-room),
+      var(--npn-screen) - var(--composer-height, 0px) - 1rem
+    );
+
+    // The close button has a row of its own. Share it with the first line.
+    .composer-popup__content {
+      margin-top: -2rem;
+      padding: 0 1.25rem 1.25rem;
+    }
+
+    h3,
+    p:first-of-type {
+      margin-right: 5rem;
+    }
   }
 }
 
