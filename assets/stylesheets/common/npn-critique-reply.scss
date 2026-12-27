@@ -191,6 +191,17 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   }
 }
 
+// The strip below takes most of a reply box at its usual 255px, and left less
+// than one line to write in. So a box with the strip opens taller by the strip.
+// The variable is core's hook for the usual height. Someone who has dragged the
+// box to a height of their own keeps that.
+html.npn-composer-request-open:not(.mobile-view) {
+  --reply-composer-height: min(
+    255px + 6rem,
+    100vh - var(--header-offset, 4em)
+  );
+}
+
 // What the photographer asked for, at the top of the native reply
 // composer (npn-composer-request-hint.gjs). One quiet strip: heading +
 // style/focus values, an optional focus line, and the ask clamped to two

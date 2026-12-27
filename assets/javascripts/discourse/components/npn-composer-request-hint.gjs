@@ -4,6 +4,7 @@ import { action } from "@ember/object";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import { service } from "@ember/service";
+import htmlClass from "discourse/helpers/html-class";
 import { cook } from "discourse/lib/text";
 import Composer from "discourse/models/composer";
 import DButton from "discourse/ui-kit/d-button";
@@ -247,6 +248,8 @@ export default class NpnComposerRequestHint extends Component {
 
   <template>
     {{#if this.show}}
+      {{! Makes the reply box taller by this strip, see the stylesheet. }}
+      {{htmlClass "npn-composer-request-open"}}
       <div
         class="npn-composer-request-hint"
         {{didInsert this.cookFeedback}}

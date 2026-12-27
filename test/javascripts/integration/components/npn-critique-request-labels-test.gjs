@@ -83,6 +83,27 @@ module(
       }
     });
 
+    test("the reply box makes room for the request", async function (assert) {
+      const outletArgs = { model: { topic: TOPIC, action: Composer.REPLY } };
+      await render(
+        <template>
+          <NpnComposerRequestHint @outletArgs={{outletArgs}} />
+        </template>
+      );
+      assert.dom(document.documentElement).hasClass("npn-composer-request-open");
+
+      // A reply to another member shows no request.
+      outletArgs.model.post = { post_number: 2 };
+      await render(
+        <template>
+          <NpnComposerRequestHint @outletArgs={{outletArgs}} />
+        </template>
+      );
+      assert
+        .dom(document.documentElement)
+        .doesNotHaveClass("npn-composer-request-open");
+    });
+
     test("the lone writing tab is a heading until there are two", async function (assert) {
       getOwner(this).lookup(
         "service:current-user"
