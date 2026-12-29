@@ -4,6 +4,7 @@ import {
   fillIn,
   find,
   render,
+  select,
   settled,
   triggerKeyEvent,
   waitFor,
@@ -340,6 +341,34 @@ module("Integration | Component | npn critique | draft", function (hooks) {
       this.saved.at(-1).overall_critique_text.trim(),
       "The reeds glow."
     );
+  });
+
+  test("the notes on an image stay when a code block gets a language", async function (assert) {
+    const siteSettings = getOwner(this).lookup("service:site-settings");
+    siteSettings.rich_editor = true;
+    siteSettings.npn_critique_reply_rich_editor_experiment = true;
+    getOwner(this).lookup("service:current-user").set("user_option", {
+      composition_mode: 1,
+    });
+    this.draft = {
+      schema_version: 2,
+      overall_critique_text: "The reeds glow.",
+      active_writing_context: "image",
+      selected_image_index: 0,
+      image_notes_by_image: { 0: "Quiet water.\n\n```\nreeds\n```" },
+    };
+    await this.open();
+    await waitFor(`${RICH_TEXT} select`, { timeout: 5000 });
+    await select(`${RICH_TEXT} select`, "ruby");
+    assert.dom(RICH_TEXT).includesText("Quiet water.");
+
+    await click(CLOSE);
+    const { image_notes_by_image, overall_critique_text } = this.saved.at(-1);
+    assert.strictEqual(
+      image_notes_by_image[0].trim(),
+      "Quiet water.\n\n```ruby\nreeds\n```"
+    );
+    assert.strictEqual(overall_critique_text, "The reeds glow.");
   });
 
   test("a check that hangs offers a way on, and its answer still counts", async function (assert) {
