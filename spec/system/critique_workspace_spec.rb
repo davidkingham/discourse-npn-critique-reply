@@ -119,6 +119,34 @@ describe "NPN critique reply | the critique workspace opens" do
       expect_photograph_in_critique
     end
 
+    it "keeps the text when the photograph gets a description" do
+      open_and_paste(:rich)
+      find("#{editor} img[src*='/uploads/']").click
+      find(".npn-critique-reply-modal .image-alt-text-input__display").click
+      find(".image-alt-text-input__field:focus").fill_in(with: "Frosted reeds")
+      find(".npn-critique-reply-modal .d-modal__title-text").click
+      expect(page).to have_css("#{editor} img[alt='Frosted reeds']")
+      expect(page).to have_css(editor, text: "Like this.")
+
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+      expect(topic.posts.last.raw).to match(
+        %r{\ALike this\.\s+!\[Frosted reeds\|\d+x\d+\]\(upload://\w+\.png\)\s*\z},
+      )
+    end
+
+    it "keeps the text when a code block gets a language" do
+      critic.user_option.update!(composition_mode: UserOption.composition_mode_types[:rich])
+      visit topic.url
+      find(".npn-critique-reply-invitation-panel__start").click
+      find(editor).click
+      page.send_keys("Like this.", :enter, "```", "reeds")
+      find("#{editor} .code-language-select").select("ruby")
+      find(".npn-critique-reply-modal__post").click
+      expect(page).to have_no_css(".npn-critique-reply-modal")
+      expect(topic.posts.last.raw).to eq("Like this.\n\n```ruby\nreeds\n```")
+    end
+
     # Safari's engine can do this. Then the page never sees a file.
     context "when the browser puts the picture into the rich editor by itself" do
       def open_and_insert(address)

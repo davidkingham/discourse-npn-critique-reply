@@ -336,6 +336,15 @@ function historyIndex() {
   return entry?.url === window.location.href ? entry.index : undefined;
 }
 
+// DEditor also hands on the "change" of a field inside the rich editor, such as
+// the description of a photograph or the language of a code block. The value of
+// that field isn't the critic's text.
+function isFromInnerField(event) {
+  return (
+    event instanceof Event && !event.target.matches("textarea.d-editor-input")
+  );
+}
+
 export default class NpnCritiqueReplyModal extends Component {
   @service siteSettings;
   @service a11y;
@@ -1406,12 +1415,18 @@ export default class NpnCritiqueReplyModal extends Component {
   // field.
   @action
   onOverallCritiqueChange(event) {
+    if (isFromInnerField(event)) {
+      return;
+    }
     this.overallCritiqueText = event?.target?.value ?? "";
     this.#onRichEditorChange(this.overallCritiqueText);
   }
 
   @action
   onImageNotesChange(event) {
+    if (isFromInnerField(event)) {
+      return;
+    }
     this._activeImageNotes = event?.target?.value ?? "";
     this.#onRichEditorChange(this._activeImageNotes);
   }
