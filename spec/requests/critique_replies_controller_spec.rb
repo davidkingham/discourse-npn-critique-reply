@@ -1184,6 +1184,47 @@ describe DiscourseNpnCritiqueReply::CritiqueRepliesController do
         expect(response.status).to eq(403)
       end
 
+      it "edits a critique of only words and a voice note" do
+        SiteSetting.npn_critique_reply_enabled = true
+        embed = ->(name) { "![Voice critique|audio](upload://#{name}.m4a)" }
+        note = ->(name) { { "upload" => { "short_url" => "upload://#{name}.m4a" } } }
+        reply =
+          Fabricate(
+            :post,
+            topic: critique_topic,
+            user: author,
+            raw: "The light feels good.\n\n#{embed["first"]}",
+          )
+        reply.custom_fields["npn_voice_note"] = note["first"]
+        reply.save_custom_fields
+
+        get "/posts/#{reply.id}.json"
+        opened = response.parsed_body["npn_critique_text_digest"]
+        expect(opened).to eq(DiscourseNpnCritiqueReply::PostedText.digest(reply.raw))
+
+        update = ->(name) do
+          put "/npn-critique-reply/posts/#{reply.id}/critique.json",
+              params: {
+                raw: "The light feels good now.\n\n#{embed[name]}",
+                text_digest: opened,
+                visual_notes: nil,
+                voice_note: note[name],
+              }.to_json,
+              headers: {
+                "CONTENT_TYPE" => "application/json",
+              }
+        end
+        update["second"]
+        expect(response.status).to eq(200)
+        expect(reply.reload.raw).to include("feels good now", embed["second"])
+        expect(reply.custom_fields["npn_voice_note"]["upload"]["short_url"]).to eq(
+          "upload://second.m4a",
+        )
+
+        update["third"]
+        expect(response.status).to eq(409), "the post has changed since it was opened"
+      end
+
       it "rejects updates to a post the user doesn't own" do
         other_post = Fabricate(:post, topic: critique_topic, user: other_user)
         other_post.custom_fields["npn_visual_notes"] = existing_visual_notes

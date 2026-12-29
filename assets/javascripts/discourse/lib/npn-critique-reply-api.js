@@ -18,6 +18,17 @@ function ajaxWithin(ms, url, options) {
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * What ajax() resolved with. It resolves with nothing when the member turns out
+ * to be signed out: Discourse shows its own message, and nothing was saved.
+ */
+export function answerOf(response) {
+  if (response === undefined) {
+    throw Object.assign(new Error("Signed out"), { signedOut: true });
+  }
+  return response;
+}
+
 // Thin wrapper around the critique-reply post endpoint. Discourse's ajax
 // helper handles CSRF, JSON serialization, and X-CSRF-Token automatically,
 // so this file is mostly here to give callers a typed boundary and a

@@ -312,6 +312,19 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
 // =====================================================================
 
 .npn-critique-reply-modal {
+  // The photograph doesn't get lower than this; the taller one is for Crop and
+  // Larger Image. A browser zoomed in has one column in a low window, where 340px
+  // don't fit between the header and the footer (107px together), so there it may
+  // shrink until all of it can be seen. Not on phones: they make the window low
+  // to show the keyboard, and the photograph would jump.
+  --npn-photo-floor: 340px;
+  --npn-photo-floor-tall: 380px;
+  @media (max-width: 720px) and (hover: hover) {
+    --npn-photo-room: max(200px, calc(100dvh - 125px));
+    --npn-photo-floor: min(340px, var(--npn-photo-room));
+    --npn-photo-floor-tall: min(380px, var(--npn-photo-room));
+  }
+
   // Nearly full viewport. The variable Discourse actually reads is
   // `--modal-max-width` (no `d-` prefix); the doubled selector beats
   // `.d-modal`'s media-query default (600px) at desktop widths.
@@ -652,7 +665,11 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   // image also gets much WIDER.
   &.npn-critique-reply-modal--visual-focus .npn-critique-image-reference__img,
   &.npn-critique-reply-modal--visual-focus &__processing-example-large {
-    max-height: clamp(380px, calc(var(--npn-pane-px, 75vh) - 8em), 790px);
+    max-height: clamp(
+      var(--npn-photo-floor-tall),
+      calc(var(--npn-pane-px, 75vh) - 8em),
+      790px
+    );
   }
 
   // Hide the image-col header in focus mode — the heading is
@@ -720,7 +737,7 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   // visible cue that the workspace is now in crop context.
   &.npn-critique-reply-modal--crop-mode .npn-critique-image-reference__img,
   &.npn-critique-reply-modal--crop-mode &__processing-example-large {
-    max-height: clamp(380px, calc(56vh - 4em), 620px);
+    max-height: clamp(var(--npn-photo-floor-tall), calc(56vh - 4em), 620px);
   }
   &.npn-critique-reply-modal--crop-mode.npn-critique-reply-modal--visual-focus
     .npn-critique-image-reference__img,
@@ -729,7 +746,11 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     // Match the focus-mode clearance against the measured pane height,
     // with extra room (helper + toolbar + crop's aspect-chip row + the
     // "More below" gradient band) so nothing scoots under the cue.
-    max-height: clamp(340px, calc(var(--npn-pane-px, 70vh) - 11em), 740px);
+    max-height: clamp(
+      var(--npn-photo-floor),
+      calc(var(--npn-pane-px, 70vh) - 11em),
+      740px
+    );
   }
 
   // -- Image column ------------------------------------------------------
@@ -1308,7 +1329,7 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     border: 1px solid var(--primary-low);
     border-radius: var(--d-border-radius, 4px);
     overflow: hidden;
-    max-height: clamp(380px, calc(60vh - 4em), 660px);
+    max-height: clamp(var(--npn-photo-floor-tall), calc(60vh - 4em), 660px);
 
     &.is-enlargeable {
       cursor: zoom-in;
@@ -1616,11 +1637,14 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   // Pinned "Feedback Requested" ask above the editor. Lightweight — a
   // subtle left accent, not a boxed callout, so it guides the critique
   // without competing with the writing surface.
+  // The toggle shares the label's line (`order`), so that it costs the editor
+  // no height, and stays put when it is pressed.
   &__pinned-request {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.2em;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.2em 0.75em;
     padding-left: 0.7em;
     border-left: 2px solid var(--tertiary);
   }
@@ -1631,6 +1655,7 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   }
 
   &__pinned-request-body {
+    order: 1;
     width: 100%;
     font-size: var(--font-down-1);
     line-height: 1.4;
@@ -1707,7 +1732,6 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   }
 
   &__pinned-request-toggle.btn {
-    align-self: flex-start;
     padding: 0;
     min-height: 0;
     font-size: var(--font-down-1);
@@ -2121,9 +2145,15 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   &__editor-header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 0.35em 0.75em;
+    gap: 0.35em 0.5em;
+
+    // The heading or the tabs. What follows keeps to the right, also on a
+    // second line.
+    > :first-child {
+      margin-right: auto;
+    }
   }
 
   // "Your Overall Critique" while it is the only writing context.
@@ -3051,7 +3081,11 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     // watches, so the stage tracks the new bounds automatically.
     // Annotation coordinates are percent-based, so they scale to
     // the resized image without drift.
-    max-height: clamp(340px, calc(var(--npn-pane-px, 60vh) - 13em), 660px);
+    max-height: clamp(
+      var(--npn-photo-floor),
+      calc(var(--npn-pane-px, 60vh) - 13em),
+      660px
+    );
     width: auto;
     height: auto;
     margin: 0 auto;
@@ -4339,6 +4373,15 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     }
   }
 
+  // The panel is too low in such a window for three lines of the pinned ask
+  // and the editor's first line.
+  @media (min-width: 721px) and (max-height: 760px) {
+    .npn-critique-reply-modal__pinned-request-body.--clamped {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+  }
+
   // Composer-style card: pinned to the viewport bottom, centered with a
   // max-width (side spacing on wide screens), top corners rounded, and
   // the composer's shadow.
@@ -4443,7 +4486,10 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
   &.npn-critique-reply-modal--visual-focus .npn-critique-image-reference__img,
   &.npn-critique-reply-modal--visual-focus
     .npn-critique-reply-modal__processing-example-large {
-    max-height: max(380px, calc(var(--npn-pane-px, 75vh) - 8em));
+    max-height: max(
+      var(--npn-photo-floor-tall),
+      calc(var(--npn-pane-px, 75vh) - 8em)
+    );
   }
 
   // Crop mode adds the aspect-ratio chip row below the toolbar (~3em);
@@ -4452,7 +4498,10 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     .npn-critique-image-reference__img,
   &.npn-critique-reply-modal--visual-focus.npn-critique-reply-modal--crop-mode
     .npn-critique-reply-modal__processing-example-large {
-    max-height: max(340px, calc(var(--npn-pane-px, 70vh) - 11em));
+    max-height: max(
+      var(--npn-photo-floor),
+      calc(var(--npn-pane-px, 70vh) - 11em)
+    );
   }
 
   // Normal (non-focus, non-crop) docked view: size the reference image to
@@ -4476,7 +4525,11 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
       .npn-critique-reply-modal--crop-mode
     )
     .npn-critique-reply-modal__processing-example-large {
-    max-height: clamp(340px, calc(var(--npn-pane-px, 60vh) - 12em), 660px);
+    max-height: clamp(
+      var(--npn-photo-floor),
+      calc(var(--npn-pane-px, 60vh) - 12em),
+      660px
+    );
   }
 
   // Top-edge resize grippie (rendered in DModal's `<:aboveHeader>`).
@@ -4548,7 +4601,8 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
       border-top-right-radius: 0;
     }
 
-    .npn-critique-reply-modal__resizer {
+    // See the fullscreen block for `:focus`.
+    .npn-critique-reply-modal__resizer:not(:focus) {
       display: none;
     }
   }
@@ -4583,8 +4637,10 @@ nav.post-controls .actions:has(> .npn-reply-to-name.create) {
     border-radius: 0;
   }
 
-  // Nothing to resize while maximized.
-  .npn-critique-reply-modal__resizer {
+  // Nothing to resize while maximized. A window that gets short maximizes the
+  // workspace by itself, and hiding what has the keyboard then would lose its
+  // place, so that waits until it moves on.
+  .npn-critique-reply-modal__resizer:not(:focus) {
     display: none;
   }
 
@@ -4824,43 +4880,27 @@ html.modal-open .fk-d-menu[data-identifier="usercard"] {
   border-radius: var(--d-border-radius);
 }
 
-// Voice note recorder (experimental spike) — sits above the critique
-// editor in the workspace.
+// Voice note recorder (experimental spike). One button on the line of the
+// critique editor's heading. Once there is more to show, it has a line of its
+// own below that one, just above the editor.
 .npn-critique-voice-recorder {
-  margin: 0 0 0.75rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--primary-low);
-  border-radius: var(--d-border-radius);
-  background: var(--secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  min-width: 0;
 
-  &__heading {
-    margin: 0 0 0.4rem;
-    font-size: var(--font-down-1);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--primary-high);
+  &--open {
+    flex: 1 0 100%;
+    order: 1;
   }
 
-  &__optional {
-    margin-left: 0.35rem;
-    font-weight: normal;
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--primary-medium);
-  }
-
-  &__row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0.75rem;
-  }
-
-  &__helper,
+  // Beside the buttons where it fits, or on the next line.
   &__status {
+    flex: 1 1 14rem;
     margin: 0;
     font-size: var(--font-down-1);
+    line-height: 1.3;
     color: var(--primary-medium);
   }
 
@@ -4891,7 +4931,8 @@ html.modal-open .fk-d-menu[data-identifier="usercard"] {
   }
 
   &__error {
-    margin: 0.4rem 0 0;
+    flex: 1 1 14rem;
+    margin: 0;
     font-size: var(--font-down-1);
     color: var(--danger);
   }

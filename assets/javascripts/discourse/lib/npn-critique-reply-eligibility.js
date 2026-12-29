@@ -49,6 +49,17 @@ export function isPhotographHidden(topic) {
   return !!topic && !!get(topic, "npn_critique_reply_photograph_hidden");
 }
 
+// Whether `post` has parts that only the workspace can make again: marks and
+// notes on the photograph, a processing example or a voice note. A critique of
+// only words doesn't, and Discourse's own editor does all it needs.
+export function hasWorkspaceParts(post) {
+  return !!(
+    post?.npn_visual_notes ||
+    post?.npn_processing_example ||
+    post?.npn_voice_note
+  );
+}
+
 // Whether the current user has a saved draft on `topic`. The server says so when
 // the page loads, and the workspace keeps it current from then on. It is on the
 // topic because core removes a post's components while the post is far off

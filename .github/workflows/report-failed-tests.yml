@@ -1,0 +1,38 @@
+name: Report failed tests
+
+# When "Plugin Tests" fails on main, files an issue, or comments on the one it
+# filed before if that is still open. Pull request runs are ignored.
+on:
+  workflow_run:
+    workflows: ["Plugin Tests"]
+    types:
+      - completed
+
+permissions:
+  issues: write
+
+jobs:
+  report:
+    # Failures of the scheduled run, and of a push to or manual run of main.
+    if: >
+      github.event.workflow_run.conclusion == 'failure' &&
+      (github.event.workflow_run.event == 'schedule' ||
+       (github.event.workflow_run.head_branch == 'main' &&
+        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUES: repos/${{ github.repository }}/issues
+          TITLE: Plugin Tests failed on main
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          # The issue that this workflow filed itself, if it is still open.
+          number=$(gh api "$ISSUES?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '[.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]" and .pull_request == null)][0].number // empty')
+
+          if [ -n "$number" ]; then
+            gh api "$ISSUES/$number/comments" -f body="$TITLE: $RUN_URL" --silent
+          else
+            gh api "$ISSUES" -f title="$TITLE" -f body="$TITLE: $RUN_URL" --silent
+          fi

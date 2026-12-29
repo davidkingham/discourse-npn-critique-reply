@@ -82,12 +82,26 @@ export function voiceNoteMarkdown(voiceNote, label) {
 }
 
 const VOICE_NOTE_EMBED_PATTERN = /!\[[^\]\n]*\|audio\]\(([^)\s]+)\)/;
+// A quote with no other quote inside.
+const INNER_QUOTE_PATTERN =
+  /\[quote[^\]]*\](?:(?!\[quote)[\s\S])*?\[\/quote\]/gi;
+const QUOTED_LINE_PATTERN = /^[ \t]*>.*$/gm;
+const INLINE_CODE_PATTERN = /`[^`\n]*`/g;
 
 // Find a previously posted voice note in a reply's raw markdown so that
 // reopening the critique for editing carries it over. Returns the same
 // shape the recorder emits (minus fields the raw can't tell us), or null.
+// A recording in a quote is somebody else's.
 export function parseVoiceNoteFromRaw(raw) {
-  const match = String(raw ?? "").match(VOICE_NOTE_EMBED_PATTERN);
+  // Quote tags in code are only words.
+  let own = String(raw ?? "").replace(INLINE_CODE_PATTERN, "");
+  let before;
+  do {
+    before = own;
+    own = own.replace(INNER_QUOTE_PATTERN, "");
+  } while (own !== before);
+  own = own.replace(QUOTED_LINE_PATTERN, "");
+  const match = own.match(VOICE_NOTE_EMBED_PATTERN);
   if (!match) {
     return null;
   }
@@ -98,6 +112,44 @@ export function parseVoiceNoteFromRaw(raw) {
     shortUrl: isShortUrl ? src : null,
     url: isShortUrl ? null : src,
     durationSeconds: null,
+  };
+}
+
+// The line above a critique of a revision that has no headed image.
+export function revisionLine(version) {
+  return `Regarding ${version.label}:`;
+}
+
+// Reads a critique of only words and a voice note, for editing. The workspace
+// adds nothing to the words but the recording and the revision's line, so all
+// the rest belongs to the critic, also an image that came in with Discourse's
+// own editor. What the post has now counts: a recording that was taken out
+// stays out. Any other one stays in the text, since it may be somebody else's,
+// in a quote.
+export function readVoiceCritique({ raw, payload, versions }) {
+  const stored = voiceNoteFromPayload(payload);
+  const embeds = raw.match(new RegExp(VOICE_NOTE_EMBED_PATTERN, "g")) ?? [];
+  const embed =
+    stored && embeds.find((e) => e.includes(`(${stored.shortUrl})`));
+
+  let text = embed ? raw.replace(embed, () => "\n\n") : raw;
+  text = text.replace(/\n{3,}/g, "\n\n").trim();
+
+  let version = versions.find(
+    (v) => v.kind === "revision" && text.startsWith(revisionLine(v))
+  );
+  if (version) {
+    text = text.slice(revisionLine(version).length).trim();
+  }
+  // Without the line, the image that the pointer moves over tells.
+  version ??=
+    versions.find((v) => v.url && payload?.stage_image_url?.endsWith(v.url)) ??
+    versions.find((v) => v.kind === "original");
+
+  return {
+    text,
+    voiceNote: embed ? stored : null,
+    versionKey: version?.key ?? null,
   };
 }
 

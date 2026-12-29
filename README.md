@@ -31,6 +31,10 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
 - **The photograph, larger**: with no annotation tool chosen, pressing the
   photograph, or the empty space beside it, opens the same full-size view as
   "View Full Size". A chosen tool owns every press.
+- **In a short window**: the docked workspace is too low there to show the
+  photograph and the text, so in a window under 600px high (a browser zoomed in
+  to 150%, say) it opens full screen. The ⤢ button goes back to the docked
+  panel, and a critic who has set a height for the panel keeps it docked.
 - **Processing example** (optional): download the reference image, process it
   externally, and re-upload one example (post custom field
   `npn_processing_example`). Gated globally and per-topic.
@@ -46,6 +50,16 @@ consumes. See [Relationship to discourse-npn-submissions](#relationship-to-disco
   it there. When only the view has changed, like the photograph shown, only that
   is saved, and only if the draft on the server is still the same one. A draft
   is kept for 30 days (a setting) after it was last saved or opened.
+- **Always a box to write in**: Discourse's rich editor is a file of its own. If
+  it's lost on the way, or silent for ten seconds, the workspace opens with
+  Discourse's plain Markdown box and a line that says so. The member's own choice
+  of editor doesn't change, and the rich editor is back after a reload.
+- **Photographs in the text**: a photograph that is pasted into the text, or
+  dropped on it, goes through Discourse's own uploader, with the same site
+  settings, limits and messages as in the reply box (`WorkspaceUploads`). Post
+  and preview wait for it. If it can't be uploaded, the member is told and
+  the critique waits for another press. A draft never holds a half-uploaded one,
+  and Discourse keeps the files that a waiting draft uses.
 - **Unfinished critiques**: while a member has a saved draft, one line on Home
   leads back into the one saved last, with one press. All of them are on the
   member's Drafts page, above Discourse's own, with the day each one is kept

@@ -117,6 +117,10 @@ after_initialize do
   require_relative "app/controllers/discourse_npn_critique_reply/critique_replies_controller"
   require_relative "app/controllers/discourse_npn_critique_reply/drafts_controller"
 
+  # Discourse deletes files that nothing uses, after two days by default. It
+  # doesn't look into the drafts of the workspace by itself.
+  register_upload_in_use { |upload| DiscourseNpnCritiqueReply::DraftStore.uses_upload?(upload) }
+
   # Structured visual-annotation metadata for posted critique replies.
   # The flattened JPEG stays the visible artifact in the post body;
   # this field preserves the editor's annotation schema so future
@@ -266,7 +270,8 @@ after_initialize do
     include_condition: -> do
       (
         object.custom_fields["npn_visual_notes"].present? ||
-          object.custom_fields["npn_processing_example"].present?
+          object.custom_fields["npn_processing_example"].present? ||
+          object.custom_fields["npn_voice_note"].present?
       ) && npn_critique_visible?
     end,
   ) { DiscourseNpnCritiqueReply::PostedText.digest(object.raw) }

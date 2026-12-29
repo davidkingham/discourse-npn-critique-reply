@@ -21,6 +21,7 @@ import NpnUnfinishedCritiquesList from "../components/npn-unfinished-critiques-l
 import { decorateCriticueReplyAnnotations } from "../lib/npn-critique-reply-annotation-badges.js";
 import annotationPillExtension from "../lib/npn-critique-reply-annotation-pill-extension.js";
 import {
+  hasWorkspaceParts,
   isCritiqueEligible,
   isOwnPhotograph,
 } from "../lib/npn-critique-reply-eligibility.js";
@@ -297,21 +298,15 @@ export default apiInitializer((api) => {
   // `dag.add(key, Component, { after: [buttonKeys.EDIT] })` slots
   // our entry immediately after the standard Edit button so the two
   // edit affordances sit next to each other. The button only joins
-  // the DAG when the post has visual notes AND the viewer can edit
-  // — anonymous viewers, posts without visual notes, and viewers
+  // the DAG when the post has parts from the workspace AND the viewer can
+  // edit — anonymous viewers, posts without such parts, and viewers
   // without edit permission all skip the `dag.add` call entirely.
   // The component's `shouldRender` repeats the check so per-render
   // state changes (e.g. `can_edit` flipping) hide the button cleanly.
   api.registerValueTransformer(
     "post-menu-buttons",
     ({ value: dag, context: { post, buttonKeys } }) => {
-      // Show for posts carrying EITHER visual-notes metadata OR a
-      // processing-example payload — both flavours are
-      // plugin-created replies that should round-trip through the
-      // workspace modal. The label stays "Edit Visual Critique"
-      // (intentional naming continuity even though "visual" no
-      // longer strictly matches example-only posts).
-      if (!post?.npn_visual_notes && !post?.npn_processing_example) {
+      if (!hasWorkspaceParts(post)) {
         return;
       }
       if (!post?.can_edit) {

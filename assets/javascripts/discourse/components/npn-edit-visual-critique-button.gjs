@@ -2,7 +2,10 @@ import Component from "@glimmer/component";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
 import DButton from "discourse/ui-kit/d-button";
-import { isPhotographHidden } from "../lib/npn-critique-reply-eligibility.js";
+import {
+  hasWorkspaceParts,
+  isPhotographHidden,
+} from "../lib/npn-critique-reply-eligibility.js";
 import NpnCritiqueReplyModal from "./modal/npn-critique-reply-modal";
 
 // Post-menu button: "Edit Visual Critique".
@@ -15,7 +18,7 @@ import NpnCritiqueReplyModal from "./modal/npn-critique-reply-modal";
 //
 // Visibility — two layers (intentional belt-and-braces):
 //   1. Transformer-level: the api-initializer only adds this button
-//      to the DAG when `post.npn_visual_notes` is present and the
+//      to the DAG when the post has parts from the workspace and the
 //      viewer can edit. That keeps the button out of the menu's
 //      button list entirely for posts that don't qualify.
 //   2. `shouldRender` on the component: the post-menu re-evaluates
@@ -28,11 +31,9 @@ export default class NpnEditVisualCritiqueButton extends Component {
     if (!post) {
       return false;
     }
-    // Either flavour of plugin-created reply qualifies — posts with
-    // visual notes, with a processing example, or with both. Keeps
-    // the button in sync with the transformer-level gate in the
+    // Keeps the button in sync with the transformer-level gate in the
     // api-initializer.
-    if (!post.npn_visual_notes && !post.npn_processing_example) {
+    if (!hasWorkspaceParts(post)) {
       return false;
     }
     // `can_edit` is Discourse's standard post-level edit flag —
@@ -72,10 +73,13 @@ export default class NpnEditVisualCritiqueButton extends Component {
   }
 
   <template>
+    {{! While Discourse's own editor saves, the post shows the new words already,
+      but the workspace would still open with the old ones. }}
     <DButton
       class="post-action-menu__npn-edit-critique"
       ...attributes
       @action={{this.openEditCritiqueModal}}
+      @isLoading={{@post.isSaving}}
       @icon="far-pen-to-square"
       @label="npn_critique_reply.modal.edit_critique_button"
       @title="npn_critique_reply.modal.edit_critique_button_title"

@@ -23,6 +23,61 @@ describe DiscourseNpnCritiqueReply::DraftStore do
     end
   end
 
+  describe "the files of a draft" do
+    fab!(:photograph) { Fabricate(:image_upload, user: user, created_at: 5.days.ago) }
+
+    def clean_up
+      Jobs::CleanUpUploads.new.tap(&:reset_last_cleanup!).execute(nil)
+    end
+
+    def save(overrides)
+      store.save(user_id: user.id, topic_id: topic.id, payload: normalized_payload(overrides))
+    end
+
+    before { SiteSetting.clean_up_uploads = true }
+
+    it "keeps a photograph in the text while the draft is there" do
+      other = Fabricate(:image_upload, user: user, color: "red", created_at: 5.days.ago)
+      save("overall_critique_text" => "Like this: ![reeds|690x460](#{photograph.short_url})")
+      clean_up
+      expect(Upload.exists?(photograph.id)).to eq(true)
+      expect(Upload.exists?(other.id)).to eq(false)
+
+      store.delete(user_id: user.id, topic_id: topic.id)
+      clean_up
+      expect(Upload.exists?(photograph.id)).to eq(false)
+    end
+
+    it "keeps a photograph in the notes of an image" do
+      save("image_notes_by_image" => { "1" => "![reeds](#{photograph.short_url})" })
+      clean_up
+      expect(Upload.exists?(photograph.id)).to eq(true)
+    end
+
+    it "keeps a voice note" do
+      recording = Fabricate(:upload, user: user, extension: "m4a", created_at: 5.days.ago)
+      save(
+        "voice_note" => {
+          "upload" => {
+            "short_url" => recording.short_url,
+            "url" => recording.url,
+          },
+          "duration_ms" => 2000,
+        },
+      )
+      clean_up
+      expect(Upload.exists?(recording.id)).to eq(true)
+    end
+
+    it "lets them go with an expired draft" do
+      SiteSetting.npn_critique_reply_draft_ttl_days = 30
+      save("overall_critique_text" => "![reeds](#{photograph.short_url})")
+      freeze_time 31.days.from_now
+      clean_up
+      expect(Upload.exists?(photograph.id)).to eq(false)
+    end
+  end
+
   describe ".save / .fetch round-trip" do
     it "stores and reads back a normalized draft" do
       payload = normalized_payload("critique_text" => "round trip")

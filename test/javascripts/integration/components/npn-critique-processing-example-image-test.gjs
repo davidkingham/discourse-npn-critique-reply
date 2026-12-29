@@ -46,9 +46,16 @@ const POST = {
   npn_processing_example: { example_upload: { url: EXAMPLE_URL } },
 };
 
+// The images and the large view's code come from the test server. On a busy
+// machine that can take longer than the second that a wait gets by default.
+const PATIENTLY = { timeout: 10000 };
+
 // The path of the image that the large view shows.
 async function openedImage() {
-  await waitFor(`${LARGE_VIEW}--open`, { rootElement: document });
+  await waitFor(`${LARGE_VIEW}--open`, {
+    rootElement: document,
+    ...PATIENTLY,
+  });
   const image = document.querySelector(
     `${LARGE_VIEW}__img:not([class*=placeholder])`
   );
@@ -61,7 +68,7 @@ async function close() {
     "keydown",
     "Escape"
   );
-  await waitUntil(() => !document.querySelector(LARGE_VIEW));
+  await waitUntil(() => !document.querySelector(LARGE_VIEW), PATIENTLY);
 }
 
 module(
@@ -87,7 +94,7 @@ module(
           model: { topic: TOPIC, metadata: METADATA, editingPost: POST },
         });
       await settled();
-      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`);
+      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`, PATIENTLY);
 
       await click(EXAMPLE);
       assert.strictEqual(await openedImage(), EXAMPLE_URL);
@@ -110,7 +117,10 @@ module(
       await click(photograph);
       // The test page keeps it off screen, where a lazy image never loads.
       find(PHOTOGRAPH).loading = "eager";
-      await waitFor(".npn-critique-image-reference.is-enlargeable");
+      await waitFor(
+        ".npn-critique-image-reference.is-enlargeable",
+        PATIENTLY
+      );
 
       await click(PHOTOGRAPH);
       assert.strictEqual(await openedImage(), PHOTOGRAPH_URL);
@@ -128,7 +138,7 @@ module(
           />
         </template>
       );
-      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`);
+      await waitFor(`${EXAMPLE_BOX}.is-enlargeable`, PATIENTLY);
 
       assert.dom(EXAMPLE).hasAttribute("role", "button");
       assert.dom(EXAMPLE).hasAttribute("tabindex", "0");

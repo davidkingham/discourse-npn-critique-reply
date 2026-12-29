@@ -1,4 +1,3 @@
-import { ajax } from "discourse/lib/ajax";
 import {
   ANNOTATION_BLUE,
   ANNOTATION_HALO,
@@ -11,6 +10,7 @@ import {
   RELATIONSHIP_TAUPE,
   STRONG_AREA_SAGE,
 } from "./npn-critique-reply-colors";
+import { uploadFile } from "./npn-critique-reply-upload";
 
 // Soft dark drop-shadow applied to every halo stroke + badge box so
 // marks stay readable on high-key images (snow / fog / overexposed
@@ -1506,23 +1506,6 @@ export function exportCanvasToBlob(
   });
 }
 
-// Goes through Discourse's standard upload endpoint. `synchronous=true`
-// makes the response carry the upload record directly instead of
-// requiring a MessageBus subscription. `upload_type=composer` selects
-// the composer-style extension whitelist + size limits. The form
-// param was renamed from `type` to `upload_type` in Discourse 3.4
-// (the old name is removed in 3.5) — see UploadsController#create.
 export function uploadVisualNotesBlob(blob, filename) {
-  const formData = new FormData();
-  formData.append("file", blob, filename);
-  formData.append("upload_type", "composer");
-  formData.append("synchronous", "true");
-
-  return ajax("/uploads.json", {
-    type: "POST",
-    data: formData,
-    processData: false,
-    contentType: false,
-    ignoreUnsent: false,
-  });
+  return uploadFile(blob, filename);
 }

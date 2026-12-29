@@ -153,6 +153,23 @@ module DiscourseNpnCritiqueReply
       !fetch(user_id: user_id, topic_id: topic_id).nil?
     end
 
+    # Whether a draft needs this file: a photograph in its text, a processing
+    # example or a voice note. Only the draft knows of it until it is posted.
+    def uses_upload?(upload)
+      names = [upload.sha1, upload.base62_sha1].compact_blank
+      return false if names.empty?
+
+      PluginStoreRow
+        .where(plugin_name: PLUGIN_NAME)
+        .where("starts_with(key, 'draft:user:')")
+        .where("value LIKE ANY (ARRAY[?])", names.map { |name| "%#{name}%" })
+        .pluck(:type_name, :value)
+        .any? do |type, value|
+          draft = PluginStore.cast_value(type, value)
+          draft.is_a?(Hash) && !expired?(draft)
+        end
+    end
+
     # When each of the user's drafts was saved and until when it is kept, by
     # topic, without the expired ones.
     def times_by_topic(user_id:)

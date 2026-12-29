@@ -57,6 +57,17 @@ en:
       added_to_reply: "Added %{name} to your reply"
       already_in_reply: "%{name} is already in your reply"
 
+      # The connection dropped, or fell silent, before the forum answered the
+      # regular reply box. The box opens again, with one of these.
+      lost_answer:
+        not_sent: "The forum didn't answer, so this hasn't been posted. Your words are still here. Please post again when you're back online."
+        reply: "The forum didn't answer, so your reply may be posted already. Your words are still here. Please look at the topic before you post again."
+        topic: "The forum didn't answer, so this may be posted already. Your words are still here. Please look for it on the forum before you post again."
+        edit: "The forum didn't answer, so your changes may not be saved. They're still here. Please save them again."
+        closed: "The forum didn't answer about something you posted or changed earlier, so it may not be saved. Please look for it on the forum."
+        already_posted: "Your reply was posted the first time, so it wasn't sent again. You can close this box."
+        already_posted_changed: "Your reply was posted the first time, but with the words you had then. To change it, edit that post. To send these words as another reply, post again."
+
       # What the photographer asked for, at the top of the regular reply
       # composer on critique topics (npn-composer-request-hint.gjs).
       # `heading_named` takes the photographer's short display name.
@@ -295,6 +306,9 @@ en:
         # textarea — signals that the field behaves like the composer
         # for the parts that matter (links, mentions, markdown).
         markdown_supported: "Markdown, links, and @mentions are supported."
+        # Above the plain box that takes the place of the rich editor when that
+        # one couldn't be loaded.
+        plain_editor: "The usual writing box didn't load. This plain one posts the same way."
         # Insert-link toolbar + sub-modal copy. The toolbar is a small
         # affordance above the critique textarea; the sub-modal opens on
         # top of the critique modal and writes Markdown link syntax at
@@ -421,7 +435,6 @@ en:
         # the critique and posted as a standard audio player.
         voice_note:
           heading: "Voice note"
-          optional: "optional"
           helper: "Talk through the image instead of typing. Only your microphone is recorded."
           record: "Record a voice note"
           stop: "Stop"
@@ -436,7 +449,10 @@ en:
           error_no_microphone: "No microphone was found."
           error_extension: "Recordings from this browser are saved as .%{extension} files, which this site doesn't accept yet. An admin needs to add %{extension} to the authorized extensions setting."
           error_empty: "Nothing was recorded. Please try again."
-          error_upload: "The recording couldn't be saved. %{detail}"
+          # The recording stays, with "Try again" and "Remove". Post Critique
+          # tries again too, and doesn't go out without it.
+          error_upload: "Your recording couldn't be uploaded. It's still here. Try again, or remove it to post without it. %{detail}"
+          retry: "Try again"
           error_generic: "Recording failed. Please try again."
           pointer_hint: "Your pointer over the image is recorded too, so readers can see what you point at."
         # Processing Example workflow. A critic downloads the reference
@@ -478,6 +494,21 @@ en:
           heading_revision: "Processing example based on %{label}:"
           upload_failed: "Couldn't upload the processing example. Please try again."
           generic_failure: "Couldn't add the processing example. Please try again."
+          # Post Critique waits for the upload, and doesn't go out without it.
+          uploading: "Uploading your processing example…"
+          held_back: "Your critique hasn't been posted, because the processing example couldn't be uploaded. Please upload it again, or post without it."
+          # The same, when the upload got no answer. The file stays, with "Try
+          # again" and "Remove".
+          held_back_kept: "Your critique hasn't been posted, because the processing example couldn't be uploaded. Please try again, or remove the example to post without it."
+          retry: "Try again"
+          remove_kept: "Remove"
+
+        # A photograph that was pasted or dropped into the writing box.
+        # Post Critique waits for its upload, and doesn't go out when it
+        # failed. The photograph is no longer in the text then.
+        photograph:
+          uploading: "Uploading your photograph…"
+          held_back: "Your critique hasn't been posted, because a photograph couldn't be uploaded. Please add it again, or post without it."
 
         # Large-image view toggle. Appears once a processing example
         # has been uploaded so the critic can choose which image to

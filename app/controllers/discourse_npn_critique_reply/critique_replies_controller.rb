@@ -102,12 +102,13 @@ module DiscourseNpnCritiqueReply
       # Gate the endpoint to existing critique replies. Without this,
       # a user could attach plugin metadata to any post they own via
       # this endpoint, bypassing the create path entirely. A post
-      # qualifies if it carries EITHER the visual-notes payload OR the
-      # processing-example payload — both flavours of plugin-created
-      # critique should be reopenable here — or the key of the press that
-      # posted it (see PostAttempt).
+      # qualifies if it carries the visual-notes payload, the
+      # processing-example payload or a voice note — all flavours of
+      # plugin-created critique should be reopenable here — or the key of
+      # the press that posted it (see PostAttempt).
       if post.custom_fields["npn_visual_notes"].blank? &&
            post.custom_fields["npn_processing_example"].blank? &&
+           post.custom_fields["npn_voice_note"].blank? &&
            post.custom_fields[PostAttempt::KEY_FIELD].blank?
         raise Discourse::InvalidAccess
       end
