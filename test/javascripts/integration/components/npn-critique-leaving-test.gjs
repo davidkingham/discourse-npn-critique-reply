@@ -3,6 +3,7 @@ import {
   click,
   fillIn,
   find,
+  focus,
   render,
   settled,
   triggerEvent,
@@ -188,11 +189,21 @@ module("Integration | Component | npn critique | leaving", function (hooks) {
       await click(STAY);
     }
 
-    this.dialog.alert("The site has a message.");
-    await settled();
-    await triggerKeyEvent(document.body, "keydown", "Escape");
-    assert.dom(QUESTION).doesNotExist("Escape closes a message, and only that");
-    assert.dom(TEXT).hasValue("The reeds glow softly.");
+    // The focus is in the message, or nowhere when the message replaced a
+    // question whose focused button is gone. Then the workspace gets the key.
+    for (const replaces of [false, true]) {
+      if (replaces) {
+        await click(`${WORKSPACE} .modal-close`);
+        await focus(STAY);
+      }
+      this.dialog.alert("The site has a message.");
+      await settled();
+      await triggerKeyEvent(document.activeElement, "keydown", "Escape");
+      assert
+        .dom(QUESTION)
+        .doesNotExist("Escape closes a message, and only that");
+      assert.dom(TEXT).hasValue("The reeds glow softly.");
+    }
   });
 
   test("Escape closes the topic's large view first", async function (assert) {
