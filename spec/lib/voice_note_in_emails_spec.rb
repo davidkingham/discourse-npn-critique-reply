@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe "A voice note in an email" do
+describe PrettyText do
   let(:address) { "https://images.example.com/original/3X/a/b/#{"ab" * 20}.m4a" }
   let(:cooked) { <<~HTML }
     <p>My eye goes to the far bank.</p>
