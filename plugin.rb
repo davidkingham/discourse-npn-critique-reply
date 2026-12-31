@@ -299,6 +299,15 @@ after_initialize do
     end,
   ) { object.custom_fields["npn_voice_note"] }
 
+  # An app that can't play sound, such as Gmail, shows what is inside a player: the bare address of
+  # the file, too long for a phone. A few words take its place, in emails and feeds. The player
+  # itself stays for the apps that have one.
+  on(:reduce_cooked) do |fragment|
+    fragment
+      .css("audio a[href]")
+      .each { |link| link.content = I18n.t("npn_critique_reply.listen_to_recording") }
+  end
+
   # Mount the engine at root — `config/routes.rb` carries the full
   # `/npn-critique-reply/...` prefix, matching the URL the client uses.
   Discourse::Application.routes.append { mount ::DiscourseNpnCritiqueReply::Engine, at: "/" }

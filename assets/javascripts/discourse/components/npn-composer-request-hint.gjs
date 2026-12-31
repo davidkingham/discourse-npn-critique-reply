@@ -4,6 +4,7 @@ import { action } from "@ember/object";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import { service } from "@ember/service";
+import htmlClass from "discourse/helpers/html-class";
 import { cook } from "discourse/lib/text";
 import Composer from "discourse/models/composer";
 import DButton from "discourse/ui-kit/d-button";
@@ -14,6 +15,7 @@ import {
   critiqueStyleLabel,
   feedbackFocusLabel,
 } from "../lib/npn-critique-reply-labels.js";
+import { unansweredCritics } from "../lib/npn-critique-reply-unanswered.js";
 import NpnComposerImagePanel, {
   composerImageOpen,
   composerImageViews,
@@ -146,6 +148,20 @@ export default class NpnComposerRequestHint extends Component {
     return !!(this.styleLabel || this.focusLabel || this.feedbackRaw);
   }
 
+  // The photographer writing to the whole topic while several critics wait.
+  get answersCritics() {
+    const { model, topic, siteSettings } = this;
+    return (
+      siteSettings.npn_critique_reply_enabled &&
+      model?.action === Composer.REPLY &&
+      !model.post &&
+      !!this.currentUser &&
+      this.currentUser.id === topic?.user_id &&
+      isCritiqueTopic({ topic, siteSettings }) &&
+      unansweredCritics(topic).length > 1
+    );
+  }
+
   get imageViews() {
     const model = this.model;
     if (!model || model.action !== Composer.REPLY || this.site.mobileView) {
@@ -246,7 +262,13 @@ export default class NpnComposerRequestHint extends Component {
   }
 
   <template>
+    {{#if this.answersCritics}}
+      {{! Room for a line under each name, see the stylesheet. }}
+      {{htmlClass "npn-composer-answers-critics"}}
+    {{/if}}
     {{#if this.show}}
+      {{! Makes the reply box taller by this strip, see the stylesheet. }}
+      {{htmlClass "npn-composer-request-open"}}
       <div
         class="npn-composer-request-hint"
         {{didInsert this.cookFeedback}}
